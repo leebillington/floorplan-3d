@@ -55,3 +55,56 @@ test('reject unknown frame even with matching URL',async()=>{
   register({ipcMain:{handle:(_,fn)=>handler=fn}},()=>({webContents:{mainFrame:{}}}));
   assert.ok((await handler({senderFrame:{url:'app://local/index.html'}},'ask','hello')).error);
 });
+
+test('photo, video montage and model view are labeled and bounded',async()=>{
+  const {run,calls}=fixture();
+  const photo='data:image/jpeg;base64,/9j/QQ==';
+  await run('ask',{text:'compare',photo,view:photo});
+  const parts=calls[0].input[0].content;
+  assert.equal(parts.length,3);
+  assert.match(parts[0].text,/Image 2 — Current model view/);
+  assert.equal(parts[1].type,'input_image');
+  assert.equal(parts[2].image_url,photo);
+  for(const bad of ['https://example.com/a.jpg','file:///test','data:image/png;base64,abc',photo+'a'.repeat(4500000)])
+    assert.ok((await run('ask',{text:'compare',photo:bad})).error);
+  assert.equal(calls.length,1);
+});
+
+// Exercise the review flow with no browser, login or external requests.
+test('room review requires selection, blocks structural moves and applies one undoable batch',async()=>{
+  const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+  const elements={},make=()=>({value:'',checked:false,children:[],style:{},
+    append(...a){this.children.push(...a)},prepend(){},removeAttribute(){},replaceChildren(){this.children=[]}});
+  const el=id=>elements[id]??=make();
+  el('#include').checked=true;
+  const panel={...make(),setAttribute(){},querySelector:el,showModal(){this.open=true},close(){this.open=false}};
+  let launcher,count=0;
+  const base={id:'house',cx:0,cy:0,w:5000,d:4000,height:2438,asset:'local'};
+  const state={roomBox:{open:true},furniture:[base]};
+  const parts=[{id:1,name:'Wall',movable:false,x:500,y:500,w:100,d:3000,h:2324},
+    {id:2,name:'chair',movable:true,x:1500,y:500,w:500,d:500,h:900}];
+  const txt=['A missing table',...[
+    {op:'finish',target:'P1',kind:'satin',color:'#123456'},
+    {op:'move',target:'P1',x:1000,y:1500},
+    {op:'move',target:'P2',x:2200,y:1500},
+    {op:'add',type:'table',x:3000,y:3000,rot:0},
+    {op:'add',type:'table',x:30000,y:30000,rot:0}
+  ].map(a=>'CHANGE '+JSON.stringify(a))].join('\n');
+  const ctx={window:{floorplanDesktop:{astra:async a=>a==='ask'?{text:txt}:{sharing:true,model:'gpt-6.3-astra'}},
+      importStudio:{inspectParts:()=>parts}},state,switching:false,imperial:true,mainModel:()=>base,
+    ROOMS:[{poly:[[0,0],[5000,5000]]}],snap:()=>JSON.stringify(state),getF:()=>base,
+    LIB:[{items:[['table','Table',500,500,'#fefefe']]}],F:(type)=>({type}),lengthText:String,
+    aabb:o=>({hw:o.w/2,hh:o.d/2}),mutate:fn=>{count++;fn()},toast(){},
+    $:()=>({after:b=>launcher=b}),document:{createElement:t=>t==='dialog'?panel:make(),createTextNode:String,body:make()}};
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../src/assistant.js'),'utf8'),ctx);
+  launcher.onclick();await new Promise(resolve=>setImmediate(resolve));
+  el('#question').value='Compare';await el('#ask').onclick();
+  assert.equal(el('#changes').children.length,3);
+  assert.equal(el('#apply').disabled,true);
+  assert.equal(count,0);
+  for(const row of el('#changes').children)row.children[0].checked=true;
+  el('#apply').onclick();
+  assert.equal(count,1);assert.equal(base.finishes[1].color,'#123456');
+  assert.equal(base.offsets[1],undefined);assert.equal(base.offsets[2][0],700);
+  assert.equal(state.furniture[1].type,'table');
+});

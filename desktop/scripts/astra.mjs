@@ -25,6 +25,8 @@ if(!existsSync(ready)){
   writeFileSync(ready,revision);
 }
 if(git('rev-parse','HEAD')!==revision)throw Error('Unexpected ChatGPT DevKit revision.');
+const {enableVision}=await import('./vision.mjs');
+enableVision(join(dir,'packages/local/dist/responses.js'));
 // Use the modern Electron pinned by the DevKit lockfile (the legacy app embeds Node 20).
 const require=createRequire(join(dir,'examples/paste-perfect/package.json'));
 const electron=require('electron');

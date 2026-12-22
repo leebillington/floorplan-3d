@@ -83,6 +83,34 @@ function instance(f){
   if(a.source){
     const {group,size}=oriented(a,f.axis);
     group.scale.set(f.w/1000/size.x,f.height/1000/size.y,f.d/1000/size.z);
+    // Stable traversal indexes keep finish changes local to this instance.
+    let index=0;
+    group.traverse(mesh=>{
+      if(!mesh.isMesh)return;
+      // GLTFLoader splits one object with several materials into sibling meshes.
+      const parent=mesh.parent;
+      const unit=parent.isGroup&&parent.userData.name&&parent.children.every(o=>o.isMesh&&!o.userData.name)?parent:mesh;
+      if(unit.userData.planUnit===undefined)unit.userData.planUnit=index++;
+      const id=unit.userData.planUnit;
+      mesh.userData.planPart=id;
+      const finish=f.finishes?.[id],hex=finish?.color;
+      if(typeof hex!=='string'||!/^#[0-9a-f]{6}$/i.test(hex))return;
+      const paint=material=>{
+        if(!material?.color)return material;
+        const m=material.clone();
+        m.color.set(hex);
+        m.map=null;
+        m.vertexColors=false;
+        if('roughness' in m){
+          const kind=finish.kind;
+          m.roughness=kind==='metal'?.29:kind==='satin'?.45:kind==='wood'?.63:.9;
+          m.metalness=kind==='metal'?.83:0;
+        }
+        m.userData.planPaint=true;
+        return m;
+      };
+      mesh.material=Array.isArray(mesh.material)?mesh.material.map(paint):paint(mesh.material);
+    });
     g.add(group);
   }else{
     const w=f.w/1000,h=f.height/1000,d=f.d/1000;
@@ -93,7 +121,38 @@ function instance(f){
     g.add(panel,print);
   }
   g.position.set((f.cx-6000)/1000,(f.lift||0)/1000,(f.cy-5300)/1000);
-  g.rotation.y=-f.rot*Math.PI/180;g.userData.fid=f.id;return g;
+  g.rotation.y=-f.rot*Math.PI/180;g.userData.fid=f.id;
+  if(f.offsets&&a.source){
+    g.updateMatrixWorld(true);
+    g.traverse(o=>{
+      const delta=f.offsets[o.userData.planUnit];
+      if(!Number.isInteger(o.userData.planUnit)||!Array.isArray(delta)||delta.length!==2||!delta.every(x=>Number.isFinite(x)&&Math.abs(x)<150000))return;
+      const p=o.getWorldPosition(new THREE.Vector3());
+      p.x+=delta[0]/1000;p.z+=delta[1]/1000;
+      o.position.copy(o.parent.worldToLocal(p));
+    });
+  }
+  return g;
+}
+function inspectParts(f){
+  const root=instance(f),parts=[];
+  if(!root)return parts;
+  root.updateMatrixWorld(true);
+  root.traverse(o=>{
+    if(parts.length>=350||!Number.isInteger(o.userData.planUnit))return;
+    const id=o.userData.planUnit;
+    const name=String(o.userData.name||o.name||'Surface').slice(0,42);
+    if(/overlay|roomname|dimension|label/i.test(name))return;
+    const bounds=new THREE.Box3().setFromObject(o,true),p=bounds.getCenter(new THREE.Vector3()),size=bounds.getSize(new THREE.Vector3());
+    const mat=[].concat((o.isMesh?o:o.children[0]).material)[0];
+    const room=String(o.userData.room||'').slice(0,38);
+    const movable=(!o.isMesh||!o.children.length)&&/^(table|chair|sofa|bed|stool|storage|desk|armchair|couch|shelf|cabinet|rug|lamp|tv|bench|dresser|nightstand)([_ .-]?\d+)?$/i.test(name);
+    parts.push({id,name,room,movable,x:Math.round(p.x*1000+6000),y:Math.round(p.z*1000+5300),
+      w:Math.round(size.x*1000),d:Math.round(size.z*1000),h:Math.round(size.y*1000),
+      color:mat?.color?'#'+mat.color.getHexString():'',kind:f.finishes?.[id]?.kind||mat?.name?.slice(0,18)||''});
+    for(const m of [].concat(o.material))if(m?.userData.planPaint)m.dispose();
+  });
+  return parts;
 }
 function floor(id,original){
   const r=state.rooms[id],a=cache.get(r.surface);
@@ -509,7 +568,7 @@ $('#stAlign').onclick=()=>{
   if(a&&openStudio()){editRef=true;a.savedKey=state.reference.key;review(a)}
 };
 $('#exportJson').onclick=exportPlan;
-window.importStudio={scaleModel,instance,floor,overlay,openStudio,readFile};
+window.importStudio={inspectParts,scaleModel,instance,floor,overlay,openStudio,readFile};
 if(refs(state).length)restore(state).then(()=>{overlay();window.View3D?.assetsReady()}).catch(e=>toast(e.message));
 
 

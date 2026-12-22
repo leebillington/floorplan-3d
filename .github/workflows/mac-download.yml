@@ -1,14 +1,11 @@
 name: Floor Plan 3D for Apple silicon
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/mac-download.yml']
 permissions:
   contents: read
 jobs:
   package:
-    runs-on: ubuntu-22.04
+    runs-on: macos-15
     timeout-minutes: 15
     defaults:
       run:
@@ -24,24 +21,17 @@ jobs:
         run: |
           set -euo pipefail
           npm run test:astra
-          FP_SMOKE=1 xvfb-run -a npm run astra
+          FP_SMOKE=1 npm run astra
       - name: Bundle app and production dependencies
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           kit=local-chatgpt-0a36fefeb9
           bundle="$PWD/dist/Floor Plan 3D.app"
           mkdir -p dist
           cd "$kit"
-          ver=$(node -p "require('electron/package.json').version")
-          archive="electron-v$ver-darwin-arm64.zip"
-          gh release download "v$ver" --repo electron/electron -p "$archive" -p SHASUMS256.txt
-          hash=$(awk -v f="$archive" '{gsub(/\r/,""); if ($2==f || $2=="*"f) print $1}' SHASUMS256.txt)
-          echo "$hash  $archive" | sha256sum -c -
-          unzip -q "$archive" -d mac-bin
-          root="$PWD/mac-bin/Electron.app"
-          mv "$root" "$bundle"
+          electron="$(node -p 'require("electron")')"
+          root="$(dirname "$(dirname "$(dirname "$electron")")")"
+          ditto "$root" "$bundle"
           res="$bundle/Contents/Resources"
           cp "$(dirname "$root")/LICENSE" "$res/Electron-LICENSE.txt"
           cp "$(dirname "$root")/LICENSES.chromium.html" "$res/"
@@ -79,22 +69,15 @@ jobs:
           const sdk=await import(pathToFileURL(process.argv[2]+'/'+process.argv[3]+'/packages/local/dist/index.js'));
           if(typeof sdk.createChatGPT!=='function')throw Error('Missing SDK');
           JS
-          signer=apple-codesign-0.29.0-x86_64-unknown-linux-musl.tar.gz
-          gh release download apple-codesign/0.29.0 --repo indygreg/apple-platform-rs -p "$signer" -p "$signer.sha256"
-          echo "$(awk '{print $1}' "$signer.sha256")  $signer" | sha256sum -c -
-          mkdir tools
-          tar xzf "$signer" -C tools
-          rc=$(find tools -name rcodesign -type f | head -1)
-          "$rc" sign "$bundle"
-          file "$bundle/Contents/MacOS/Electron" | grep arm64
-          test -f "$bundle/Contents/_CodeSignature/CodeResources"
-          test -f "$res/app/app/assistant.js"
-          test -f "$res/app/app/studio.js"
-          cd dist
-          zip -qry ../FloorPlan3D-arm64.zip 'Floor Plan 3D.app'
-          cd ..
-          unzip -tq FloorPlan3D-arm64.zip
-          sha256sum FloorPlan3D-arm64.zip > SHA256.txt
+          codesign --force --deep --sign - "$bundle"
+          codesign --verify --deep --strict "$bundle"
+          mv "$kit" "$RUNNER_TEMP/devkit"
+          FP_SMOKE=1 "$bundle/Contents/MacOS/Electron" | tee "$RUNNER_TEMP/check"
+          grep -q 'SMOKE_RESULT .*"ok":true.*"assistant":true' "$RUNNER_TEMP/check"
+          ditto -c -k --keepParent "$bundle" FloorPlan3D-arm64.zip
+          ditto -x -k FloorPlan3D-arm64.zip "$RUNNER_TEMP/extracted"
+          codesign --verify --deep --strict "$RUNNER_TEMP/extracted/Floor Plan 3D.app"
+          shasum -a 256 FloorPlan3D-arm64.zip > SHA256.txt
           cat SHA256.txt
       - uses: actions/upload-artifact@v4
         with:

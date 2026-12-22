@@ -242,7 +242,7 @@ if (!gotLock){
     session.defaultSession.webRequest.onHeadersReceived((details, cb) => {
       if (details.url.startsWith(APP_ORIGIN)){
         cb({ responseHeaders: { ...details.responseHeaders, 'Content-Security-Policy': [
-          "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' blob: data:; worker-src 'self' blob:"
+          "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' blob: data:; worker-src 'self' blob:"
         ] } });
       } else cb({});
     });
