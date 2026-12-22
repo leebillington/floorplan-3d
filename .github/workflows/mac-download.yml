@@ -1,0 +1,102 @@
+name: Floor Plan 3D for Apple silicon
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/mac-download.yml']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: macos-15
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Assemble the editor and pinned local ChatGPT runtime
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          npm run test:astra
+          FP_SMOKE=1 npm run astra
+      - name: Bundle app and production dependencies
+        run: |
+          set -euo pipefail
+          kit=local-chatgpt-0a36fefeb9
+          bundle="$PWD/dist/Floor Plan 3D.app"
+          mkdir -p dist
+          cd "$kit"
+          electron="$(node -p 'require("electron")')"
+          root="$(dirname "$(dirname "$(dirname "$electron")")")"
+          ditto "$root" "$bundle"
+          res="$bundle/Contents/Resources"
+          cp "$(dirname "$root")/LICENSE" "$res/Electron-LICENSE.txt"
+          cp "$(dirname "$root")/LICENSES.chromium.html" "$res/"
+          rm -f "$res/default_app.asar"
+          out="$res/app"
+          mkdir -p "$out/$kit/packages/local"
+          cp -R packages/local/dist packages/local/package.json "$out/$kit/packages/local/"
+          npm ci --workspace @siwc/local --omit=dev --ignore-scripts --no-fund --no-audit
+          rm -rf node_modules/@siwc node_modules/.bin
+          cp -R node_modules "$out/$kit/"
+          if [ -d packages/local/node_modules ]; then cp -R packages/local/node_modules "$out/$kit/packages/local/"; fi
+          cd ..
+          cp -R app src package.json "$out/"
+          cp ../LICENSE "$out/"
+          # Use the same isolated renderer bridge even when opened directly in Finder.
+          node - "$out" <<'JS'
+          const fs=require('node:fs'), root=process.argv[2];
+          const path=root+'/src/main.js';
+          const s=fs.readFileSync(path,'utf8');
+          if(!s.includes("process.argv.includes('--floorplan-astra')")) throw Error('Check desktop startup');
+          fs.writeFileSync(path,s.replaceAll("process.argv.includes('--floorplan-astra')","true")
+            .replace('Menu.setApplicationMenu(Menu.buildFromTemplate(template));',"template.unshift({role:'appMenu'}); Menu.setApplicationMenu(Menu.buildFromTemplate(template));"));
+          JS
+          info="$bundle/Contents/Info.plist"
+          plutil -replace CFBundleIdentifier -string com.hazhir.floorplan3d "$info"
+          plutil -replace CFBundleName -string 'Floor Plan 3D' "$info"
+          plutil -replace CFBundleDisplayName -string 'Floor Plan 3D' "$info"
+          plutil -replace CFBundleShortVersionString -string '1.1.0' "$info"
+          plutil -replace CFBundleVersion -string "$GITHUB_RUN_NUMBER" "$info"
+          codesign --force --deep --sign - "$bundle"
+          codesign --verify --deep --strict "$bundle"
+      - name: Test the self-contained app without development modules
+        run: |
+          set -euo pipefail
+          bundle="$PWD/dist/Floor Plan 3D.app"
+          mv local-chatgpt-0a36fefeb9 "$RUNNER_TEMP/devkit"
+          FP_SMOKE=1 "$bundle/Contents/MacOS/Electron" | tee "$RUNNER_TEMP/probe"
+          grep -q 'SMOKE_RESULT .*"ok":true.*"studio":true,"assistant":true' "$RUNNER_TEMP/probe"
+          ditto -c -k --keepParent "$bundle" FloorPlan3D-arm64.zip
+          shasum -a 256 FloorPlan3D-arm64.zip > SHA256.txt
+          cat SHA256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FloorPlan3D-Apple-Silicon
+          path: |
+            desktop/FloorPlan3D-arm64.zip
+            desktop/SHA256.txt
+          compression-level: 0
+          if-no-files-found: error
+  download:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: FloorPlan3D-Apple-Silicon
+      - name: Publish verified personal-use preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum -c SHA256.txt
+          gh release create "mac-preview-${GITHUB_RUN_NUMBER}" FloorPlan3D-arm64.zip SHA256.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Floor Plan 3D · Apple silicon preview $GITHUB_RUN_NUMBER" --notes "For personal, noncommercial use. Includes the OpenAI Sign in with ChatGPT DevKit and licenses. Ad hoc signed, not notarized. Unzip and move Floor Plan 3D to Applications. Choose Ask Astra to connect an eligible ChatGPT account. Use File → Export plan JSON in the browser editor and Import in the app to transfer a project."
