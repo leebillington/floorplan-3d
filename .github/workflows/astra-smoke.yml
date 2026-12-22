@@ -12,24 +12,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [windows-latest, macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 24
       - run: npm run test:astra
         working-directory: desktop
-      - run: |
-          if [ "$RUNNER_OS" = Linux ]; then
-            xvfb-run -a npm run astra
-          else
-            npm run astra
-          fi
+      - run: npm run astra
         working-directory: desktop
         env:
           FP_SMOKE: '1'
