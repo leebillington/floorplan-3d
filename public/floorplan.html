@@ -250,7 +250,7 @@ main.drawer-panel #fab{opacity:0;visibility:hidden}
 .stTypes{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;padding:22px 0}
 .stTypes b{display:block;margin-bottom:3px;color:#292d29;font-size:14px}
 #studio .stExamples button{color:#215955;padding:5px 10px;background:#edf4f0}
-#studio footer{padding:17px 28px;border-top:1px solid #eae6df;justify-content:flex-end}
+#stMeasure{min-height:39px}#studio footer{white-space:normal;padding:17px 28px;border-top:1px solid #eae6df;justify-content:flex-end}
 #stPrivacy{margin-right:auto;flex:1;min-width:150px}
 #stWork{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(285px,1fr);padding:0 28px 22px;gap:24px}
 .stStage{display:flex;position:relative;background:#edeae4;border-radius:13px;overflow:hidden;min-height:395px}
@@ -606,7 +606,7 @@ function syncLayout(){
   const b=state.roomBox;
   if(b){
     const {w,d}=b,x=6000-w/2,y=5300-d/2,X=x+w,Y=y+d;
-    WALLS=[[x-120,y-120,X+120,y,'e'],[x-120,Y,X+120,Y+120,'e'],[x-120,y,x,Y,'e'],[X,y,X+120,Y,'e']];
+    WALLS=b.open?[]:[[x-120,y-120,X+120,y,'e'],[x-120,Y,X+120,Y+120,'e'],[x-120,y,x,Y,'e'],[X,y,X+120,Y,'e']];
     ROOMS=[{id:'studio',name:'My room',mat:'wood',poly:R(x,y,X,Y),at:[6000,5300]}];
     DOORS=[];WINS=[];SLIDES=[];
     Object.assign(BOUNDS,{x:x-950,y:y-950,w:w+1900,h:d+1900});
@@ -616,7 +616,7 @@ function syncLayout(){
   }
   $('#vBed').hidden=!!b;ui.sel=null;ui.mA=null;ui.mCur=null;
   renderOpenings();renderDims();
-  if(changed)fitView();
+  if(changed){fitView();if(b?.open&&state.furniture.length)ui.sel={kind:'furn',id:state.furniture[0]?.id};}
 }
 
 let state = load() || defaultState();
@@ -938,6 +938,7 @@ function renderPanel(){
   renderFab();
   const p = $('#panel');
   if (ui.sel?.kind === 'furn'){ const f = getF(ui.sel.id); if (f){ p.innerHTML = furnPanel(f); bindFurnPanel(f); return; } }
+  if (ui.sel?.kind === 'room'&&!ROOMS.some(r=>r.id===ui.sel.id))ui.sel=null;
   if (ui.sel?.kind === 'room'){ p.innerHTML = roomPanel(ROOMS.find(r => r.id === ui.sel.id)); bindRoomPanel(); return; }
   p.innerHTML = overviewPanel(); bindOverview();
 }
@@ -1053,6 +1054,7 @@ function roomPanel(r){
       <div><small>Width</small><span class="big">${x1-x0}</span> mm</div>
       <div><small>Depth</small><span class="big">${y1-y0}</span> mm</div></div>
     <div class="muted">${`Wall area (2.8m ceiling, openings not deducted) ≈ ${fmt(perim(r.poly)*2.8,1)} m²`}</div></section>
+  <section><h3>Wall color <small>All rooms · 3D</small></h3><div class="actions"><input type="color" aria-label="Wall color" id="wallPaint" value="${esc(state.wallColor||'#f4f1eb')}"><button class="btn" id="paintReset">Restore plaster</button></div></section>
   <section><h3>Flooring</h3>${st.surface?'<p>Custom finish in 3D. Select a material below to restore standard flooring.</p>':''}<div class="mats">${mats}</div>
     <div class="total"><span>Estimated cost</span><b>¥${Math.round(a*MATS[st.mat].price*1.05).toLocaleString()}</b></div></section>
   <section><h3>Furniture in room <small>${`${inside.length} items`}</small></h3>
@@ -1060,6 +1062,8 @@ function roomPanel(r){
     <div class="actions"><button class="btn" id="back">← Back to overview</button></div></section>`;
 }
 function bindRoomPanel(){
+  $('#wallPaint').onchange=e=>mutate(()=>state.wallColor=e.target.value);
+  $('#paintReset').onclick=()=>mutate(()=>delete state.wallColor);
   const id = ui.sel.id;
   $('#rName').onchange = e => mutate(() => state.rooms[id].name = e.target.value.trim() || state.rooms[id].name);
   document.querySelectorAll('#panel [data-mat]').forEach(b => b.onclick = () => mutate(() => {state.rooms[id].mat = b.dataset.mat; delete state.rooms[id].surface; delete state.rooms[id].repeat}));
@@ -2582,6 +2586,7 @@ function shapeOf(poly, flip){ const s = new THREE.Shape(); poly.forEach(([x, y],
 const diffuserGeometry = new THREE.CylinderGeometry(.22,.22,.02,32);
 const diffuserMaterial = new THREE.MeshStandardMaterial({color:'#fff',emissive:'#fff2d6',emissiveIntensity:.3});
 function buildArch(){
+  wallMat=finish("plaster",state.wallColor||"#f4f1eb");
   bakePlanLight();
   clearGroup(archFloor); clearGroup(archUp); lampG.clear(); doors.length = 0; colliders = [];
   const top = opt.cut;
@@ -2596,7 +2601,7 @@ function buildArch(){
     // Ceiling: normals face down, visible only when looking up from inside
     const cg = new THREE.ShapeGeometry(shapeOf(r.poly, true)); cg.rotateX(Math.PI/2);
     const ceil = new THREE.Mesh(cg, mat('#fbfaf7', {roughness:1})); ceil.position.y = H; ceil.userData.ceiling = true;
-    ceil.material.shadowSide = THREE.DoubleSide; ceil.visible = top >= H; archUp.add(ceil);
+    ceil.material.shadowSide = THREE.DoubleSide; ceil.visible = top >= H && !state.roomBox?.open; archUp.add(ceil);
     if (r.at){
       const lamp = new THREE.Mesh(diffuserGeometry, diffuserMaterial);
       lamp.position.set(wx(r.at[0]), H - .012, wz(r.at[1])); lampG.add(lamp);
@@ -2686,7 +2691,8 @@ function buildLabels(){
 // rebuild only what changed
 function sync(force){
   if (!inited || (!active && !force)) return;
-  const a = JSON.stringify([state.roomBox,state.rooms, state.demolished, opt.cut]), f = JSON.stringify(state.furniture), l = JSON.stringify([state.rooms, opt.cut]);
+  if(state.roomBox&&bedroomView)bedroomLens(false);
+  const a = JSON.stringify([state.wallColor,state.roomBox,state.rooms, state.demolished, opt.cut]), f = JSON.stringify(state.furniture), l = JSON.stringify([state.rooms, opt.cut]);
   if (force || a !== sigArch){ sigArch = a; buildArch(); }
   if (force || f !== sigFurn){ sigFurn = f; buildFurn(); }
   if (force || l !== sigLabels){ sigLabels = l; buildLabels(); }
@@ -2716,7 +2722,7 @@ function applyLight(){
   hemi.color.set(night ? 0x91afff : 0xddeaff);
   hemi.groundColor.set(night ? 0x9a776e : 0xd9bca0);
   hemi.intensity = night ? .36 : (soft ? 2.25 : 1.38 - .48 * warm) + (indoors ? .38 : 0);
-  archUp.children.forEach(o => { if (o.userData.ceiling) o.castShadow = indoors; });
+  archUp.children.forEach(o => { if (o.userData.ceiling) o.castShadow = indoors && !state.roomBox?.open; });
   scene.background = new THREE.Color(night ? 0x172239 : soft ? 0xe3e8ee : 0xeaf2fa);
   if (!night && !soft) scene.background.lerp(new THREE.Color(0xffce9c), warm);
   ground.material.color.set(night ? 0x434f66 : soft ? 0xe3e5e8 : 0xeeeae3);
@@ -2729,7 +2735,7 @@ function applyLight(){
   diffuserMaterial.emissiveIntensity = .12 + 2.2 * lamps;
   lampG.children.forEach(o => {
     if (o.isPointLight) o.intensity = (bedroomView && bedsideCount && opt.furn ? 2.2 : 5.4) * lamps;
-    else o.visible = opt.mode === 'walk' && opt.cut >= H;
+    else o.visible = opt.mode === 'walk' && opt.cut >= H && !state.roomBox?.open;
   });
   renderer.toneMappingExposure = (night ? 1.21 : indoors ? 1.23 : 1) * 2 ** opt.ev;
   envK = night ? .23 : soft ? .85 : 1 - .32 * warm;
@@ -2755,7 +2761,12 @@ function isoFrom(P){
   const d = THREE.MathUtils.clamp(P.p.y, 5, 30), dir = new THREE.Vector3(.3, .82, .49).normalize();
   return pose(P.t.clone(), P.t.clone().addScaledVector(dir, d));
 }
-const isoWhole = () => pose(new THREE.Vector3(0, 0, 0), new THREE.Vector3(5.5, 15.5, 10));
+const isoWhole = () => {
+  if(!state.roomBox)return pose(new THREE.Vector3(0,0,0),new THREE.Vector3(5.5,15.5,10));
+  const {w,d}=state.roomBox;
+  const radius=Math.max(4.2,Math.hypot(w,d)/1000*1.30/Math.min(1,camera.aspect));
+  return pose(new THREE.Vector3(0,.45,0),new THREE.Vector3(.22,.94,.26).normalize().multiplyScalar(radius));
+};
 const topWhole = () => pose(new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 19, 1e-4));
 const curPose = () => pose(orbit.target.clone(), camera.position.clone());
 // Spherical interpolation around the target: the camera arcs and tilts instead of cutting straight through
@@ -2796,9 +2807,10 @@ function flyToRoom(id){
 async function enter(){
   init(); active = true;
   renderer.setSize(SW(), SH()); labelRenderer.setSize(SW(), SH()); camera.aspect = SW()/SH(); camera.updateProjectionMatrix();
+  if(state.roomBox){opt.cut=1.2;syncCutBtns()}
   sync(true);
   opt.mode = 'orbit'; orbit.enabled = false; showLabels(false);
-  const A = planPose(), B = isoFrom(A);
+  const A = planPose(), B = state.roomBox?isoWhole():isoFrom(A);
   grow = 0; furnGrow = 0; applyGrow(); setPose(A);
   stage.classList.add('animating');
   startLoop(); renderer.render(scene, camera);
@@ -3143,5 +3155,5 @@ if (DSK && DSK.onMenu) DSK.onMenu(id => {
   else if (id === 'new') $('#reset').click();
 });
 </script>
-<script type="module" src="./studio.js"></script></body>
+<script type="module" src="./studio.js?v=2"></script></body>
 </html>

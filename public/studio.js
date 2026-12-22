@@ -125,12 +125,13 @@ function previewModel(){
   const renderer=new THREE.WebGLRenderer({antialias:true,alpha:true}), scene=new THREE.Scene(),cam=new THREE.PerspectiveCamera(34,1,.01,100);
   renderer.setPixelRatio(Math.min(2,devicePixelRatio));
   box.append(renderer.domElement);
+  renderer.toneMapping=THREE.ACESFilmicToneMapping; renderer.toneMappingExposure=.83;
   const controls=new OrbitControls(cam,renderer.domElement);
   controls.enablePan=false;controls.minDistance=.65;controls.maxDistance=9;
   group.rotation.y=-(+val('Rot')||0)*Math.PI/180;
   const scale=1/size.length();group.scale.setScalar(scale);group.position.y=-size.y*scale/2;
-  const sun=new THREE.DirectionalLight(0xfff0d9,2.65);sun.position.set(3,4,2);
-  scene.add(group,new THREE.HemisphereLight(0xffffff,0xb5babc,2),sun);
+  const sun=new THREE.DirectionalLight(0xfff0d9,1.65);sun.position.set(3,4,2);
+  scene.add(group,new THREE.HemisphereLight(0xffffff,0xb5babc,1.3),sun);
   const draw=()=>renderer.render(scene,cam);
   const observer=new ResizeObserver(()=>{
     if(viewer?.renderer!==renderer)return;
@@ -158,12 +159,19 @@ function photoPreview(){
     }
   }
   paint();
-  if(calibrate){
+  if(calibrate||mode.value==='paint'){
     c.style.cursor='crosshair';
     c.onclick=e=>{
       const r=c.getBoundingClientRect(),k=Math.min(r.width/a.w,r.height/a.h);
       const x=a.w/2+(e.clientX-r.left-r.width/2)/k,y=a.h/2+(e.clientY-r.top-r.height/2)/k;
       if(x<0||x>a.w||y<0||y>a.h)return;
+      if(mode.value==='paint'){
+        const pixel=c.getContext('2d').getImageData(Math.floor(x),Math.floor(y),1,1).data;
+        const field=$('#stPaint');
+        field.value='#'+Array.from(pixel.slice(0,3)).map(n=>n.toString(16).padStart(2,'0')).join('');field.oninput();
+        paint();const ctx=c.getContext('2d');ctx.beginPath();ctx.arc(x,y,Math.max(c.width,c.height)*.02,0,Math.PI*2);
+        ctx.strokeStyle='#fff';ctx.lineWidth=c.width*.009;ctx.stroke();ctx.strokeStyle='#252525';ctx.lineWidth=c.width*.003;ctx.stroke();return;
+      }
       if(points.length===2)points=[];
       points.push({x,y});paint();sizeChanged();
     }
@@ -189,11 +197,13 @@ const dims=()=>{
 };
 function sizeChanged(){
   const t=mode.value;
-  if(t==='json')return;
+  if(t==='json'||t==='paint')return;
   const {w,d,h,k}=dims(), ref=t==='room'||t==='ref';
   let warning='';
   if(!(w>=10&&w<=30000))warning='Enter a width between 10 mm and 30 m.';
-  else if(ref&&(points.length===1||!Number.isFinite(k)||d<50||d>30000))warning='Choose two opposite corners with a measurable width and depth.';
+  else if(ref&&points.length===1)warning='Select the opposite corner.';
+  else if(ref&&(!Number.isFinite(k)||d<50||d>30000))warning='Choose two opposite corners with a measurable width and depth.';
+  else if(t==='scene'&&(w>14000||d>14000))warning='Reduce the model footprint to 14 m per side or less.';
   else if(t==='room'&&(w<600||d<600||w>15000||d>15000))warning='Room sides must be between 600 mm and 15 m.';
   else if((pending.source||t==='art')&&(!(h<=30000)||pending.source&&d>30000))warning='Check the up axis and model scale.';
   else if(t==='art'&&!(mm('Lift')>=0&&mm('Lift')<30000))warning='Enter a valid height above the floor.';
@@ -213,10 +223,10 @@ function configure(){
   const measure='<div id="stMeasure" style="font-size:13px;margin-top:10px;font-weight:600"></div>';
   let info='';
   if(t==='json'){
-    stopPreview();const p=document.createElement('strong');p.textContent=`${a.project.furniture.length} items · ${refs(a.project).length} files`;box.append(p);
+    stopPreview();const p=document.createElement('strong');p.textContent=`${a.project.furniture.length} item${a.project.furniture.length===1?'':'s'} · ${refs(a.project).length} files`;box.append(p);
     title('Saved project');fields.replaceChildren();info='Opens this layout in place of the current one. Undo restores the previous project.';ok.textContent='Open project';
   }else if(a.source){
-    fields.innerHTML=name+pair(selectField('Axis','Up axis',option('y','Y up')+option('z','Z up')+option('flip','Y down')),selectField('Rot','Rotation', [0,90,180,270].map(n=>option(n,n+'°')).join('')))+width(1000)+measure+(t==='replace'?'':room);
+    fields.innerHTML=name+pair(selectField('Axis','Up axis',option('y','Y up')+option('z','Z up')+option('flip','Y down')),selectField('Rot','Rotation', [0,90,180,270].map(n=>option(n,n+'°')).join('')))+width(1000)+measure+(t==='replace'||t==='scene'?'':room);
     $('#stAxis').value=a.record.ext==='stl'?'z':'y';
     previewModel();
     const estimated=Math.round(a.size.x*(a.record.ext==='stl'?1:1000));
@@ -225,10 +235,18 @@ function configure(){
     $('#stAxis').onchange=()=>{previewModel();sizeChanged()};
     title('Drag to orbit · Scroll to zoom');
     info=t==='replace'?`Replaces ${old.name} at its current position. Rotation is relative to the original.`:a.record.ext==='glb'?'Embedded materials retained. Confirm the width before placing.':'Confirm the width and up axis. Single-file geometry only. Use GLB for textures.';
-    ok.textContent=t==='replace'?'Replace item':'Place model';
+    if(t==='scene')info='Creates an empty floor around this model and replaces your current layout. Undo restores it. The mesh stays a single object.';
+    ok.textContent=t==='scene'?'Start new scene':t==='replace'?'Replace item':'Place model';
   }else{
     title('Image preview');
-    if(t==='art'){
+    if(t==='paint'){
+      title('Click the photo to pick a wall color');
+      fields.innerHTML='<label>All walls in 3D<input id="stPaint" style="padding:4px;height:46px" type="color"></label><strong id="stHex"></strong>';
+      const field=$('#stPaint');field.value=state.wallColor||'#f4f1eb';
+      field.oninput=()=>$('#stHex').textContent=field.value.toUpperCase();
+      field.oninput();info='Choose a point in the photo or fine-tune the swatch. Only the color is saved. Lighting in your photo affects the result.';
+      ok.textContent='Paint walls';
+    }else if(t==='art'){
       fields.innerHTML=name+room+width(900)+input('Lift','Bottom above floor (same units)',1100)+measure;
       info='Adds a framed print. Drag and rotate it against a wall in the plan.';ok.textContent='Add framed photo';
     }else if(t==='surface'){
@@ -267,7 +285,7 @@ function review(a){
   $('#studioTitle').textContent=a.project?'Open a project':a.source?'Place a 3D model':'Use an image';
   $('#stFile').textContent=a.record.file.name;
   $('#stMeta').textContent=a.record.ext.toUpperCase()+' · '+(a.source?a.tris.toLocaleString()+' triangles':a.project?'Project':a.w+' × '+a.h+' px')+' · '+(a.record.file.size/1048576).toFixed(2)+' MB';
-  mode.innerHTML=a.project?option('json','Open saved plan'):a.source?option('add','New object')+(selected()?option('replace','Replace selected item'):''):option('ref','2D plan overlay')+option('room','New room from plan')+option('art','Framed photo')+option('surface','3D floor finish');
+  mode.innerHTML=a.project?option('json','Open saved plan'):a.source?option('add','New object')+option('scene','Start a scene with this model')+(selected()?option('replace','Replace selected item'):''):option('ref','2D plan overlay')+option('room','New room from plan')+option('art','Framed photo')+option('surface','3D floor finish')+option('paint','Sample wall paint');
   if(a.source&&selected()&&!drop)mode.value='replace';
   configure();
 }
@@ -287,6 +305,7 @@ async function readFile(file){
 function validate(s){
   const validKey=id=>typeof id==='string'&&/^[a-zA-Z0-9_-]{1,90}$/.test(id);
   const numeric=n=>Number.isFinite(n)&&Math.abs(n)<1e7;
+  if(s?.wallColor&&!/^#[\da-f]{6}$/i.test(s.wallColor))fail('Invalid wall finish.');
   if(!s||!Array.isArray(s.furniture)||s.furniture.length>3000)fail('Choose a Floor Plan 3D project.');
   for(const f of s.furniture){
     if(!validKey(f.id)||!validKey(f.type)||![f.cx,f.cy,f.w,f.d,f.rot].every(numeric)||!/^#[\da-f]{3,8}$/i.test(f.color)||typeof f.name!=='string'||(f.asset&&(!numeric(f.height)||!numeric(f.lift||0))))fail('Invalid furniture in this plan.');
@@ -313,7 +332,7 @@ async function restore(s,portable=false){
     if(!record)fail('A linked asset is missing. Open an exported project with embedded files.');
     const dest=portable?key():id;
     const a=await parse(record);
-    if(a.source)oriented(a,'y');
+    if(a.source)oriented(a,'y');a.savedKey=dest;
     if(portable)await dbOp(dest,record);
     cache.set(dest,a);remap.set(id,dest);
   }
@@ -345,7 +364,9 @@ async function apply(){
   status.textContent='Saving locally…';
   try{
     const a=pending,t=mode.value;
-    if(t==='json'){
+    if(t==='paint'){
+      mutate(()=>state.wallColor=val('Paint'));
+    }else if(t==='json'){
       const s=a.project;await restore(s,true);
       mutate(()=>{state=fixState(s);ui.sel=null});
     }else{
@@ -368,10 +389,13 @@ async function apply(){
           Object.assign(state.rooms[r.id],{surface:id,repeat:w});ui.sel={kind:'room',id:r.id};
         }else{
           const replace=t==='replace';
-          const [cx,cy]=replace?[old.cx,old.cy]:val('Room')==='drop'?[drop.x,drop.y]:r.at;
+          const [cx,cy]=t==='scene'?[6000,5300]:replace?[old.cx,old.cy]:val('Room')==='drop'?[drop.x,drop.y]:r.at;
           const f=F(a.source?'model':'print',val('Name').trim()||'Imported item',Math.round(cx),Math.round(cy),w,a.source?d:32,norm((replace?old.rot:0)+(+val('Rot')||0)),'#a9cfc4');
           Object.assign(f,{asset:id,height:h,lift:t==='art'?mm('Lift'):replace?old.lift||0:0,axis:val('Axis')||'y'});
-          if(replace){f.id=old.id;state.furniture[state.furniture.indexOf(old)]=f}
+          if(t==='scene'){
+            const angle=f.rot*Math.PI/180,cs=Math.abs(Math.cos(angle)),sn=Math.abs(Math.sin(angle));
+            state={rooms:{studio:{name:'Model studio',mat:'tile600'}},roomBox:{w:Math.max(2400,Math.round(w*cs+d*sn)+1000),d:Math.max(2400,Math.round(w*sn+d*cs)+1000),open:true},furniture:[f],measures:[],demolished:[]};
+          }else if(replace){f.id=old.id;state.furniture[state.furniture.indexOf(old)]=f}
           else {pushOut(f);state.furniture.push(f)}
           ui.sel={kind:'furn',id:f.id};ui.layers.furn=true;
           document.querySelector('[data-layer="furn"]')?.classList.add('on');
@@ -380,6 +404,11 @@ async function apply(){
     }
     dialog.close();closeDrawers();
     if(t==='room'||t==='ref'||t==='json'){if(is3D())await setView('2d');fitView()}
+    else if(t==='scene'){
+      if(is3D())await setView('2d');
+      fitView();await setView('3d');
+    }
+    else if(t==='paint'||t==='surface'){if(!is3D())await setView('3d')}
     else if(is3D()&&val('Room')!=='drop'&&t!=='replace')window.View3D.flyToRoom(target().id);
     toast('Applied · Undo to revert');
   }catch(e){status.textContent='Could not apply. '+e.message}
