@@ -2809,6 +2809,14 @@ function buildArch(){
 function buildFurn(){
   clearGroup(furnG); bedsideCount=0;
   state.furniture.forEach(f => furnG.add(buildFurniture(f)));
+  if(state.study==='living-v2'&&window.studyBuilder){
+    for(const [x,z,y,power,range] of window.localStudy?.daylight||[]){
+      const fill=new THREE.PointLight(0xfff7ed,power,range,2);
+      fill.position.set(wx(x),M(y),wz(z));
+      fill.userData.studyPower=power;
+      furnG.add(fill);
+    }
+  }
   applyLight();
   furnG.visible = opt.furn; selKey = null; applyGrow();
 }
@@ -2853,6 +2861,9 @@ function applyGrow(){
 /* ======================= Sunlight / night ======================= */
 function applyLight(){
   lightBeds();
+  for(const o of furnG.children){
+    if(o.userData.studyPower)o.intensity=o.userData.studyPower*(opt.sky==='night'?0:opt.sky==='soft'?.68:1);
+  }
   const night = opt.sky === 'night', soft = opt.sky === 'soft', indoors = opt.mode === 'walk' || bedroomView;
   // Artistic east-to-west path. Keep the light at a constant radius for the shadow frustum.
   const phase = night ? .32 : (opt.hour - 6) / 12;

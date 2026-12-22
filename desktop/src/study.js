@@ -2,6 +2,7 @@
 import {craft} from './craft.js';
 import {fitStudy} from './fit-study.mjs';
 const spec=window.localStudy;
+const version=spec?.id||'living-v1';
 if(spec&&window.models){
   window.studyBuilder=craft;
   const bar=document.createElement('div');
@@ -20,21 +21,51 @@ if(spec&&window.models){
   let busy=false,angle=0,last;
   const buttons=[...bar.querySelectorAll('button')];
   function update(){
-    const active=state.study==='living-v1';
+    const active=state.study===version;
     bar.querySelector('small').textContent=active?state.variant?.name?.slice(0,30)||spec.name:'Current · '+(state.variant?.name||'Original').slice(0,24);
-    buttons[0].textContent=active?'Fireplace':'Open living room study';
+    buttons[0].textContent=active?'Fireplace':version==='living-v2'?'Open Study 02':'Open living room study';
     for(const b of buttons.slice(1,4))b.hidden=!active;
     if(last!==state.variant?.id){last=state.variant?.id;photo.hidden=true;buttons.forEach(b=>b.classList.remove('chosen'))}
   }
+  const compare=document.createElement('button');
+  compare.textContent='Compare renders';
+  compare.hidden=!spec.comparison;
+  bar.insertBefore(compare,buttons[4]);
+  const panel=document.createElement('dialog');
+  panel.style.cssText='background:#17201c;color:#faf7ed;border:none;border-radius:18px;padding:18px;width:min(92vw,1240px);max-height:94vh;margin:auto;font:14px system-ui';
+  panel.innerHTML=`<style>
+    #studyFrames{position:relative;overflow:hidden;aspect-ratio:3/2;max-height:71vh;margin:15px auto;border-radius:10px}
+    #studyFrames img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+    #studyFrames img:last-child{opacity:0}
+    #studyFrames.old img:last-child{opacity:1}
+    .studyRow{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+    .studyRow button{padding:9px 16px;color:white;background:#384941;border:0;border-radius:12px;cursor:pointer;font:inherit}
+    .studyRow button[aria-pressed=true]{color:#19251e;background:#f3ead6}
+  </style><div class="studyRow"><b style="margin-right:auto">Living room · Saved renders</b><button aria-pressed="false">Study 01</button><button aria-pressed="true">Study 02</button><button>Close</button></div>
+  <div id="studyFrames"><img alt="Study 02 · indirect light"><img alt="Study 01 · original lighting"></div>
+  <div>Offline renders of the saved designs. Changes made in the editor appear in the live 3D view.</div>`;
+  document.body.append(panel);
+  const tabs=panel.querySelectorAll('button'),frames=panel.querySelector('#studyFrames');
+  tabs[2].onclick=()=>panel.close();
+  for(const i of [0,1])tabs[i].onclick=()=>{
+    frames.classList.toggle('old',i===0);
+    for(const j of [0,1])tabs[j].setAttribute('aria-pressed',String(i===j));
+  };
+  panel.onkeydown=e=>e.stopPropagation();
+  compare.onclick=()=>{
+    frames.firstElementChild.src='./surfaces/02.png';
+    frames.lastElementChild.src='./surfaces/01.png';
+    panel.showModal();
+  };
   const refresh=window.models.refresh;
   window.models.refresh=()=>{refresh();update()};
   async function focus(i){
     if(busy||switching)return;
     busy=true;
     try{
-      if(state.study!=='living-v1'){
+      if(state.study!==version){
         const before=snap();
-        const existing=JSON.parse(localStorage.getItem(STORE+'-versions')||'[]').find(s=>s.study==='living-v1'&&s.variant.name===spec.name);
+        const existing=JSON.parse(localStorage.getItem(STORE+'-versions')||'[]').find(s=>s.study===version&&s.variant.name===spec.name);
         if(existing)await window.models.switchTo(existing,before);
         else{
           const next=fitStudy(state,spec);

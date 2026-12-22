@@ -55,7 +55,71 @@ export function craft(f){
     const panel=mat('#ffffff',.85,0,{map:map(tex)});
     part(new T.PlaneGeometry(W-.022,H-.022),panel,x,y,z+.017);
   }
+  // Upholstered pieces have a crowned centre, a stitched channel near
+  // the perimeter and shallow gathering at the seams. Distances in metres.
+  function padded(W,H,D,m,x,y,z,r,side=false){
+    const geo=new RoundedBoxGeometry(W,H,D,10,r);
+    const p=geo.attributes.position;
+    const u=new V();
+    for(let i=0;i<p.count;i++){
+      u.fromBufferAttribute(p,i);
+      const a=u.x*2/W,b=side?u.y*2/H:u.z*2/D,t=side?u.z*2/D:u.y*2/H;
+      const edge=Math.min((1-Math.abs(a))*W,(1-Math.abs(b))*(side?H:D))*.5;
+      const roll=.037*Math.max(0,1-a*a)*Math.max(0,1-b*b);
+      const wrinkle=Math.sin(42*a+5*b+1.5*Math.sin(12*b))*Math.sin(19*b+a)*.006*Math.exp(-6*edge);
+      const welt=.006*Math.exp(-Math.pow((edge-.048)/.012,2));
+      const pull=side?.014*Math.exp(-Math.pow((Math.abs(a)-.47)*8,2)-Math.pow((b+.12)*6,2)):0;
+      const delta=t*(roll+wrinkle-welt-pull);
+      if(side)u.z+=delta;else u.y+=delta;
+      u.x+=.003*a*Math.sin(9*b+2*t);
+      p.setXYZ(i,u.x,u.y,u.z);
+    }
+    geo.computeVertexNormals();
+    return part(geo,m,x,y,z)
+  }
+  function throwPillow(x,y,z,angle,m){
+    // Continuous soft perimeter around two bulging panels.
+    const shape=new T.SphereGeometry(1,62,44),p=shape.attributes.position;
+    const signPow=(v,k)=>Math.sign(v)*Math.abs(v)**k;
+    for(let i=0;i<p.count;i++){
+      const a=signPow(p.getX(i),.55),b=signPow(p.getY(i),.55),t=signPow(p.getZ(i),.78);
+      const fold=.009*Math.sin(a*23+b*4)*Math.pow(Math.abs(b),5)+.006*Math.sin(b*32)*Math.abs(a);
+      p.setXYZ(i,.214*a*(1+.23*b*b),.207*b*(1+.23*a*a),.126*t+fold);
+    }
+    shape.computeVertexNormals();
+    const o=part(shape,m,x,y,z);o.rotation.set(-.32,-angle*.67,angle);
+  }
   switch(f.craft){
+    case 'ottoman':{
+      box(w-.066,.31,d-.06,fabric('#3c544e'),0,.25,0,.07);
+      const mesh=new T.PlaneGeometry(1,1,92,82),p=mesh.attributes.position;
+      // Distribute extra cloth length over the edges of the seat.
+      for(let i=0;i<p.count;i++){
+        const a=p.getX(i)*2,b=p.getY(i)*2,q=Math.max(Math.abs(a),Math.abs(b));
+        const drop=Math.max(0,q-.5)*2,fade=1/(1+Math.exp(-38*(q-.55)));
+        const angle=Math.atan2(b,a),v=Math.sin(24*angle+.8*Math.sin(13*angle)+drop)+.42*Math.sin(47*angle);
+        const k=(1.06/(1+Math.pow(2*q,12))**(1/12))*(1+fade*(.045*v+.065*drop));
+        p.setXYZ(i,w*a*k,.481-.425*drop+.016*v*(fade+.16)+.009*Math.cos(23*a+Math.sin(10*b))*Math.cos(16*b),d*b*k);
+      }
+      mesh.computeVertexNormals();
+      const m=fabric('#e6dac7');m.side=T.DoubleSide;part(mesh,m,0,0,0);
+      break;
+    }
+    case 'arcLamp':{
+      cyl(.152,.175,.04,brass,0,.024,0);
+      for(let i=0;i<3;i++){
+        const t=i*.52-.29,r=.35+i*.078,H=1.48+i*.177;
+        const X=Math.sin(t),Z=Math.cos(t);
+        line([[.03*i,.028,0],[.03*i,H-.46,.025],[X*r*.22,H-.13,Z*r*.22],[X*r*.63,H+.006,Z*r*.63],[X*r,H-.04,Z*r]],.009,brass);
+        const bowl=new T.SphereGeometry(.123,36,20,0,2*pi,0,pi*.52);
+        const shade=part(bowl,brass,X*r,H-.141,Z*r);
+        shade.rotation.x=-.29;
+        const rim=part(new T.TorusGeometry(.123,.003,8,40),brass,X*r,H-.148,Z*r);rim.rotation.x=pi*.5-.29;
+        oval(.074,.042,.074,cream,X*r,H-.137,Z*r);
+      }
+      break;
+    }
+
     case 'kilim':{
       const m=mat(c,.98,0,{map:map('kilim'),bumpMap:map('linen',12,9),bumpScale:.0018});
       box(w,.009,d,m,0,.006,0,.003);
@@ -79,13 +143,12 @@ export function craft(f){
       for(const s of S)box(.144,.49,d,velvet,s*(w/2-.072),.4,0,.055);
       for(let i=0;i<n;i++){
         const x=(i-1)*sw;
-        box(sw-.006,.183,d-.173,velvet,x,.38,.082,.067);piping(x,.427,.082,sw-.017,d-.19,seam);
-        const back=box(sw-.006,.503,.202,velvet,x,.664,-d/2+.239,.092);back.rotation.x=-.165;
+        padded(sw-.006,.183,d-.173,velvet,x,.38,.082,.067);piping(x,.427,.082,sw-.017,d-.19,seam);
+        const back=padded(sw-.006,.503,.202,velvet,x,.664,-d/2+.239,.092,true);back.rotation.x=-.165;
         for(const j of S)oval(.013,.013,.007,seam,x+j*sw*.25,.681,-d/2+.339)
       }
       for(const s of S){
-        const pillow=box(.37,.375,.157,mat('#f8f4e9',.96,0,{map:map('ikat')}),s*(w/2-.347),.634,.004,.078);
-        pillow.rotation.set(-.32,-s*.26,s*.22);
+        throwPillow(s*(w/2-.37),.667,.065,s*.26,mat('#eee2d0',.96,0,{map:map('ikat')}));
       }
       break;
     }
@@ -104,11 +167,11 @@ export function craft(f){
         rail([x,.3,-d*.33],[x,.85,-d*.456],.03,walnut);
       }
       box(W,.1,d*.84,walnut,0,.309,.01,.032);
-      box(W,.136,d*.87,check,0,.414,.034,.052);piping(0,.45,.034,W-.013,d*.87-.015,brass);
-      box(W,.59,.112,check,0,.667,-d*.36,.053).rotation.x=-.18;
+      padded(W,.136,d*.87,check,0,.414,.034,.052);piping(0,.45,.034,W-.013,d*.87-.015,brass);
+      padded(W,.59,.112,check,0,.667,-d*.36,.053,true).rotation.x=-.18;
       const crest=[[-.51,.4],[-.51,.82],[-.46,.942],[-.26,.975],[0,1.02],[.26,.975],[.46,.942],[.51,.82],[.51,.4]];
       line(crest.map(([x,y])=>[x*W,y,-d*.36-(y-.67)*.18]),.023,walnut);
-      if(f.detail==='gold')box(.45,.36,.18,fabric('#d1a542'),0,.628,-.08,.084).rotation.set(-.27,0,.21);
+      if(f.detail==='gold')throwPillow(.04,.655,-.08,.23,fabric('#d1a542'));
       break;
     }
     case 'marble':{
@@ -128,12 +191,13 @@ export function craft(f){
     }
     case 'hearth':{
       const brick=mat(c,.9,0,{bumpMap:map('linen',3,2),bumpScale:.001});
-      box(w,1.15,.32,mat('#d5caba'),0,.575,-.052);
-      box(.91,.68,.03,mat('#958678'),0,.364,.115);
+      box(w,1.15,.32,mat('#d9d1c5'),0,.575,-.012);
+      box(.91,.68,.03,mat('#685b50'),0,.364,.135);
       for(let j=0;j<15;j++)for(let i=-5;i<=5;i++){
         const x=i*.204+(j%2)*.102,L=Math.max(-w/2,x-.099),R=Math.min(w/2,x+.099);
         if(R-L<.01||j<9&&Math.abs(x)<.5)continue;
-        box(R-L,.067,.052,brick,(L+R)/2,.046+j*.076,.139+.003*Math.cos(7*i+j),.006);
+        const o=box(R-L+.002,.073,.038,brick,(L+R)/2,.046+j*.076,.14+.002*Math.cos(7*i+j),.004);
+        o.rotation.z=.009*Math.cos(14*i+j);
       }
       box(w+.07,.069,.535,cream,0,.035,.048,.01);
       for(const s of S){
@@ -157,7 +221,7 @@ export function craft(f){
     }
     case 'display':{
       box(w,h,.048,ink,0,h/2,0,.014);
-      box(w-.014,h-.014,.008,mat('#141729',.22,.25),0,h/2,.026);
+      box(w-.014,h-.014,.008,mat('#070b16',.105,.21),0,h/2,.026);
       break;
     }
     case 'glass':{
@@ -181,6 +245,8 @@ export function craft(f){
           geo.setIndex(tri);geo.computeVertexNormals();part(geo,colors[j<2?0:[2,1,3,4][k]],0,0,0);
         }
         line(Array.from({length:9},(_,k)=>pt(i,k/8)),.004,lead);
+        for(let j=1;j<4;j++)line(Array.from({length:8},(_,k)=>pt(i+j/4,.666+k/21)),.0028,lead);
+        for(const s of S)line(Array.from({length:13},(_,k)=>pt(i+.5+s*.47*Math.sin(k*pi/12),.14+.043*k)),.0026,lead);
         for(const t of [1,.667])line(Array.from({length:9},(_,k)=>pt(i+k/8,t)),.004,lead);
       }
       oval(.142,.116,.142,mat('#fff7db',.33,0,{emissive:'#ffefc8',emissiveIntensity:.77}),0,.08,0);
@@ -218,6 +284,10 @@ export function craft(f){
         geom.computeVertexNormals();const cloth=fabric(c);cloth.side=T.DoubleSide;
         part(geom,cloth,0,0,.008)
       }
+      const voile=mat('#fffcf6',.97,0,{transparent:true,opacity:.77,side:T.DoubleSide,emissive:'#fff8ea',emissiveIntensity:.58});
+      const veil=new T.PlaneGeometry(w*.82,h-.07,100,16),v=veil.attributes.position;
+      for(let i=0;i<v.count;i++)v.setZ(i,.027*Math.sin(65*v.getX(i)+.26*Math.sin(3*v.getY(i))));
+      veil.computeVertexNormals();part(veil,voile,0,h/2,-.055).castShadow=false;
       break;
     }
     case 'millwork':{

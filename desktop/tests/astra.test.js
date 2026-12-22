@@ -229,10 +229,11 @@ test('room study replaces only the calibrated zone in a copy',async()=>{
   const dimensions={w:9200,d:5100,cx:6000,cy:5300,height:2438,rot:0};
   const home={name:'demo.glb',type:'model',asset:'demo',...dimensions};
   const scene={furniture:[home,{type:'chair',cx:201,cy:300},{type:'bed',cx:801,cy:405}]};
-  const spec={dimensions,bounds:[100,200,500,600],match:'demo',hidden:[12],furniture:[
+  const spec={id:'living-v2',dimensions,bounds:[100,200,500,600],match:'demo',hidden:[12],furniture:[
     ['parlor','armchair','Chair',244,375,760,850,0,'#f3eee5',120,870]
   ]};
   const result=fitStudy(scene,spec);
+  assert.equal(result.study,'living-v2');
   assert.equal(home.hiddenParts,undefined);
   assert.equal(scene.furniture[1].type,'chair');
   assert.equal(result.furniture[0].hiddenParts[12],true);

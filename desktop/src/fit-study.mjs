@@ -11,6 +11,6 @@ export function fitStudy(state,spec){
   for(const [kind,type,name,cx,cy,w,d,rot,color,lift,height,detail] of spec.furniture){
     next.furniture.push({id:crypto.randomUUID(),type,name,cx,cy,w,d,rot,color,lift,height,detail,craft:kind});
   }
-  next.study='living-v1';
+  next.study=spec.id||'living-v1';
   return next;
 }
