@@ -380,6 +380,7 @@ main.drawer-panel #fab{opacity:0;visibility:hidden}
       <defs id="defs"></defs>
       <g id="gGrid"></g>
       <g id="gRooms"></g><g id="gReference" pointer-events="none"></g>
+      <g id="gModel" pointer-events="none"></g>
       <g id="gFurn"></g>
       <g id="gWalls"></g>
       <g id="gOpen"></g>
@@ -808,6 +809,7 @@ function furnSVG(t,w,d,c){
 /* ======================= Rendering ======================= */
 const NOLABEL = ['plant','floorlamp','sidetable','barstool','beanbag'];
 function renderRooms(){
+  if(state.roomBox?.open){ $('#gRooms').replaceChildren(); return; }
   let s = '';
   ROOMS.forEach(r => s += `<polygon class="room" data-room="${r.id}" points="${r.poly.map(p=>p.join(',')).join(' ')}" fill="url(#m-${state.rooms[r.id].mat})"/>`);
   const sill = ([a,b,c,d]) => `<rect x="${a}" y="${b}" width="${c-a}" height="${d-b}" fill="#e2dacb" stroke="#b9b0a0" stroke-width="1" vector-effect="non-scaling-stroke" pointer-events="none"/>`;
@@ -818,7 +820,27 @@ function renderRooms(){
 function renderFurn(){
   const g = $('#gFurn');
   g.setAttribute('display', ui.layers.furn ? 'inline' : 'none');
-  g.innerHTML = state.furniture.map(f => {
+  const base=state.roomBox?.open && mainModel();
+  const layer=$('#gModel');
+  if(base){
+    const url=window.View3D?.planImage(base);
+    let image=layer.querySelector('image');
+    if(url){
+      if(!image){
+        image=document.createElementNS('http://www.w3.org/2000/svg','image');
+        image.setAttribute('preserveAspectRatio','none');
+        layer.replaceChildren(image);
+      }
+      if(image.getAttribute('href')!==url) image.setAttribute('href',url);
+      const attrs={x:-base.w/2,y:-base.d/2,width:base.w,height:base.d,
+        transform:'translate('+base.cx+' '+base.cy+') rotate('+base.rot+')'};
+      for(const [key,value] of Object.entries(attrs))image.setAttribute(key,value);
+    }else{
+      layer.innerHTML='<text x="6000" y="5300" text-anchor="middle" font-size="240" fill="#574f43">'+
+        (url===null?'Plan unavailable · Open 3D Scene':'Loading floor plan…')+'</text>';
+    }
+  }else layer.replaceChildren();
+  g.innerHTML = state.furniture.filter(f=>f!==base).map(f => {
     const fs = Math.max(80, Math.min(170, Math.min(f.w,f.d)*.2));
     const label = Math.min(f.w,f.d) >= 380 && !NOLABEL.includes(f.type)
       ? `<text transform="rotate(${-f.rot})" font-size="${fs}" text-anchor="middle" dominant-baseline="central" fill="#4a443c" opacity=".8" pointer-events="none">${esc(f.name)}</text>` : '';
@@ -922,7 +944,7 @@ function renderSel(){
   const k = 1/view.s; let s = '';
   if (ui.sel?.kind === 'furn'){
     const f = getF(ui.sel.id);
-    if (f){
+    if (f && !(state.roomBox?.open && f===mainModel())){
       // On touch, handles are larger and sit farther from the item, each with a large transparent hit area
       const p = 5*k, A = 'stroke="#b5653a" vector-effect="non-scaling-stroke"', hs = COARSE ? 1.7 : 1, ro = (COARSE ? 40 : 26)*k, hit = (COARSE ? 24 : 11)*k;
       const sx = f.w/2+p, sy = f.d/2+p;
@@ -977,7 +999,7 @@ function renderPanel(){
 function overviewPanel(){
   const model=state.roomBox?.open&&mainModel();
   if(model)return `<section><h3>Imported scene</h3>
-    <p style="overflow-wrap:anywhere">${esc(model.name)}</p>
+    <p style="overflow-wrap:anywhere">${esc(model.name)}</p><p class="muted">2D Plan shows a scaled overhead view. Drag to pan, zoom to inspect, or use Measure. Walls inside the model are fixed.</p>
     <table>${[['Width',model.w],['Depth',model.d],['Height',model.height]].map(([label,n])=>'<tr><td>'+label+'</td><td class="r">'+lengthText(n)+'</td></tr>').join('')}</table>
     <p class="muted">Outside dimensions include any labels or lines in the file. The surrounding platform is excluded.</p>
     <div class="actions"><button class="btn" id="fitScale">Scale model</button></div>
@@ -2761,7 +2783,7 @@ function showLabels(v){ labelG.visible = v; labelG.children.forEach(o => o.visib
 function applyGrow(){
   if (!inited) return;
   archUp.scale.y = Math.max(grow, .001);
-  furnG.scale.y = Math.max(furnGrow, .001);
+  furnG.scale.y = state.roomBox?.open ? 1 : Math.max(furnGrow, .001);
   lampG.visible = grow > .99;
 }
 
@@ -2874,7 +2896,7 @@ async function enter(){
   startLoop(); renderer.render(scene, camera);
   stage.classList.add('is3d');                       // cross-fade: at this instant the 3D view aligns exactly with the 2D plan
   await wait(420);
-  await animate(1700, t => {
+  await animate(state.roomBox?.open ? 550 : 1700, t => {
     camTween(A, B, ease(clamp01(t/.85)));
     grow = ease(clamp01((t - .1)/.55));
     furnGrow = ease(clamp01((t - .45)/.5));
@@ -2890,7 +2912,7 @@ async function exit(){
     const dir = new THREE.Vector3(); camera.getWorldDirection(dir); orbit.target.copy(camera.position).addScaledVector(dir, 3).setY(0); opt.mode = 'orbit'; syncModeBtns(); }
   fly = null; orbit.enabled = false; showLabels(false); stage.classList.add('animating');
   const A = curPose(), B = planPose();
-  await animate(1300, t => {
+  await animate(state.roomBox?.open ? 450 : 1300, t => {
     camTween(A, B, ease(clamp01((t - .1)/.9)));
     furnGrow = 1 - ease(clamp01(t/.45));
     grow = 1 - ease(clamp01((t - .2)/.6));
@@ -3308,7 +3330,43 @@ function shot(){
 
 function relang(){ syncWalkTexts(); if (inited) buildLabels(); }
 
-window.View3D = {stopWalk:()=>setMode('orbit'),frame:()=>{fly=null;setPose(isoWhole())},assetsReady:()=>{if(active)sync(true)},enter, exit, relang, sync:() => sync(), shot, groundAt, flyToRoom:id => active && !anim && flyToRoom(id), walking:() => active && opt.mode === 'walk'};
+// Render the local scene once in X/Z, independent of the perspective camera.
+let planCache;
+function planImage(f){
+  const key=JSON.stringify([f.asset,f.axis,f.w,f.d,f.height]);
+  if(planCache?.key===key)return planCache.url;
+  let engine;
+  try{
+    const root=window.importStudio?.instance(f);
+    if(!root)return;
+    root.position.set(0,0,0);
+    root.rotation.set(0,0,0);
+    const w=f.w/1000,d=f.d/1000,h=f.height/1000;
+    const cam=new THREE.OrthographicCamera(-w/2,w/2,d/2,-d/2,.01,h+2);
+    cam.position.set(0,h+1,0);
+    cam.up.set(0,0,-1);
+    cam.lookAt(0,0,0);
+    const world=new THREE.Scene(),light=new THREE.DirectionalLight(0xfff7ed,1.7);
+    light.position.set(-3,6,-2);
+    world.add(root,light,new THREE.HemisphereLight(0xffffff,0xc6c8cc,1.55));
+    engine=new THREE.WebGLRenderer({alpha:true,antialias:true});
+    const scale=Math.min(2560,engine.capabilities.maxTextureSize)/Math.max(w,d);
+    engine.setSize(Math.max(1,Math.round(w*scale)),Math.max(1,Math.round(d*scale)),false);
+    engine.toneMapping=THREE.ACESFilmicToneMapping;
+    engine.toneMappingExposure=.86;
+    engine.render(world,cam);
+    planCache={key,url:engine.domElement.toDataURL('image/png')};
+  }catch(error){
+    console.error('Could not render imported plan',error);
+    planCache={key,url:null};
+  }finally{
+    engine?.dispose();
+    engine?.forceContextLoss();
+  }
+  return planCache.url;
+}
+
+window.View3D = {planImage,stopWalk:()=>setMode('orbit'),frame:()=>{fly=null;setPose(isoWhole())},assetsReady:()=>{renderFurn();if(active)sync(true)},enter, exit, relang, sync:() => sync(), shot, groundAt, flyToRoom:id => active && !anim && flyToRoom(id), walking:() => active && opt.mode === 'walk'};
 
 /* Desktop app menu shortcuts (Ctrl+N/O/S/E) dispatched by the Electron main process */
 if (DSK && DSK.onMenu) DSK.onMenu(id => {
