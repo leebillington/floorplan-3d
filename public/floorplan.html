@@ -261,6 +261,7 @@ main.drawer-panel #fab{opacity:0;visibility:hidden}
     <div class="grp only3d">
       <button class="btn" id="vIso">Iso</button>
       <button class="btn" id="vBed" title="Interior camera in the sample master bedroom">Bedroom</button>
+      <button class="btn on" id="vDetail" hidden aria-pressed="true" title="Contact shadows, reflected color and lamp shadows">Detail</button>
       <button class="btn" id="vTop">Top</button>
     </div>
     <div class="grp">
@@ -1564,6 +1565,7 @@ function init(){
     fdrag.moved = true; cv.style.cursor = 'grabbing';
     [f.cx, f.cy] = snapMove(f, g.x - fdrag.ox, g.y - fdrag.oy);
     furnG.children.find(o => o.userData.fid === f.id)?.position.set(wx(f.cx), 0, wz(f.cy));   // while dragging, only move the model; full sync on release
+    if(bedroomView && enhanced) lightBeds();
   });
   const endF = e => {
     if (!fdrag || e.pointerId !== fdrag.pid) return;
@@ -1681,10 +1683,11 @@ function finish(kind, color) {
     const ctx = cv.getContext('2d'), img = ctx.createImageData(size,size), rand = rng(8421);
     for (let y=0; y<size; y++) for (let x=0; x<size; x++) {
       const u=x*Math.PI/128, v=y*Math.PI/128, i=(y*size+x)*4;
-      const phase = v*23 + 2*Math.sin(u+v) + Math.sin(3*u-v);
+      const phase = v*23 + 2*Math.sin(u+v) + Math.sin(3*u-v) + 1.8*Math.cos(2*v-u);
+      const cloud = 2*Math.sin(2*u+v)*Math.cos(3*v-u)+1.3*Math.sin(7*v+5*u);
       const detail = kind === 'wood' ? 10*Math.sin(phase) + 5*Math.sin(phase*3) + 4*Math.cos(6*v) :
         kind === 'linen' ? 11*Math.sin(u*48)*Math.cos(v*48) + 5*Math.cos(v*96) : 0;
-      const value = (kind === 'plaster' ? 249 : 238) + detail + (rand()-.5)*(kind==='linen'?22:12);
+      const value = (kind === 'plaster' ? 249 : 238) + cloud + detail + (rand()-.5)*(kind==='linen'?22:12);
       img.data[i]=img.data[i+1]=img.data[i+2]=value; img.data[i+3]=255;
     }
     ctx.putImageData(img,0,0);
@@ -1693,10 +1696,26 @@ function finish(kind, color) {
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = Math.min(4,renderer.capabilities.getMaxAnisotropy());
     if (kind==='linen') tex.repeat.set(3,3);
-    finishes.set(kind,tex);
+    // Store micro-surface roughness separately in linear space.
+    const rough = document.createElement('canvas');
+    rough.width=rough.height=size;
+    for(let i=0;i<img.data.length;i+=4){
+      const grain = img.data[i]-238;
+      img.data[i+1]=kind==='wood' ? 199-grain*2.3 : 240-grain*.9;
+    }
+    rough.getContext('2d').putImageData(img,0,0);
+    const micro=new THREE.CanvasTexture(rough);
+    micro.wrapS=micro.wrapT=THREE.RepeatWrapping;
+    micro.repeat.copy(tex.repeat);
+    finishes.set(kind,{tex,micro});
   }
   const m = mat(color, {roughness:kind === 'wood' ? .52 : kind === 'linen' ? .96 : .92}, kind);
-  m.map = m.bumpMap = finishes.get(kind);
+  const {tex,micro}=finishes.get(kind);
+  m.map=m.bumpMap=tex;
+  m.roughnessMap=micro;
+  if(kind==='wood' && envTex){
+    m.envMap=envTex; m.userData.env=.21; m.envMapIntensity=.21*envK;
+  }
   m.bumpScale = kind==='linen' ? .0012 : .00065;
   return m;
 }
@@ -1858,13 +1877,25 @@ function tableLamp(g,x,y,z){
   for (const [h,r] of [[.24,.132],[.433,.095]]) g.add(lathe([[r-.004,0],[r,0],[r,.005],[r-.004,.005]],brass,x,y+h,z,64));
   if(bedsideCount++<2){
     const bulb=new THREE.PointLight(0xffb565,0,1.65,1.6);
-    bulb.position.set(x,y+.32,z); g.add(bulb);
+    bulb.position.set(x,y+.32,z);
+    bulb.shadow.mapSize.setScalar(COARSE?128:256);
+    bulb.shadow.camera.near=.045;
+    bulb.shadow.camera.far=1.65;
+    bulb.shadow.bias=-.001;
+    bulb.shadow.normalBias=.005;
+    bulb.shadow.autoUpdate=false;
+    g.add(bulb);
   }
 }
 function lightBeds(){
   const power=opt.sky==='night'?1:opt.sky==='soft' ? .12:Math.max(0,Math.abs(opt.hour-12)-3)/3;
   bedsideShade.emissiveIntensity=.08+power*1.45;
-  furnG.traverse(o=>{ if(o.isPointLight) o.intensity=.36*power; });
+  furnG.traverse(o=>{
+    if(!o.isPointLight) return;
+    o.intensity=.36*power;
+    o.castShadow=bedroomView && enhanced && power>0;
+    o.shadow.needsUpdate=o.castShadow;
+  });
 }
 const plate = (g, r, x, y, z) => g.add(lathe([[0, 0], [r*.6, 0], [r*.72, .008], [r, .02]], ceramic({side:THREE.DoubleSide}), x, y, z, 32));
 
@@ -2436,7 +2467,7 @@ function buildFurniture(f){
 }
 
 /* ======================= Building ======================= */
-function clearGroup(g){ g.traverse(o => { if (o.geometry) o.geometry.dispose(); }); g.clear(); }
+function clearGroup(g){ g.traverse(o => { if (o.geometry) o.geometry.dispose(); if(o.isPointLight) o.dispose(); }); g.clear(); }
 function wallBox([x0, y0, x1, y1], yb, yt, m){
   if (yt - yb <= .001) return;
   const o = new THREE.Mesh(new THREE.BoxGeometry(M(x1-x0), yt-yb, M(y1-y0)), m || [wallMat, wallMat, capMat, wallMat, wallMat, wallMat]);
@@ -2646,6 +2677,10 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
 let bedroomView=false;
 function bedroomLens(on){
   bedroomView=on;
+  const supported=renderer.capabilities.isWebGL2 && renderer.extensions.has('EXT_color_buffer_float');
+  $('#vDetail').hidden=!on || !supported;
+  if(!supported) enhanced=false;
+  if(!on && interiorPass) { interiorPass.dispose(); interiorPass=null; }
   applyLight();
   $('#vBed').classList.toggle('on',on);
   camera.fov=on?THREE.MathUtils.radToDeg(2*Math.atan(Math.max(.54,.745/camera.aspect))):FOV;
@@ -2856,6 +2891,12 @@ function bindUI(){
   bindJoystick();
   syncWalkTexts();
   $('#vIso').onclick = () => { if (opt.mode === 'walk') setMode('orbit'); else flyTo(isoWhole()); };
+  $('#vDetail').onclick = () => {
+    enhanced=!enhanced;
+    $('#vDetail').classList.toggle('on',enhanced);
+    $('#vDetail').setAttribute('aria-pressed',String(enhanced));
+    lightBeds();
+  };
   $('#vBed').onclick = () => {
     if(anim) return;
     if(bedroomView){ flyTo(isoWhole()); return; }
@@ -2889,6 +2930,84 @@ function bindUI(){
 /* ======================= Main loop ======================= */
 const clock = new THREE.Clock();
 function startLoop(){ if (!raf){ clock.getDelta(); raf = requestAnimationFrame(loop); } }
+// View-space ambient occlusion and a short-range estimate of diffuse color bleed.
+// Work in linear HDR; tone map exactly once, after compositing.
+let interiorPass=null, enhanced=true;
+function makeInteriorPass(){
+  const target=new THREE.WebGLRenderTarget(1,1,{
+    type:THREE.HalfFloatType,depthTexture:new THREE.DepthTexture(1,1),
+    minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter
+  });
+  const uniforms={
+    sourceColor:{value:target.texture}, sourceDepth:{value:target.depthTexture},
+    inverseProjection:{value:camera.projectionMatrixInverse}, projectionScale:{value:new THREE.Vector2()}
+  };
+  const material = new THREE.ShaderMaterial({
+    uniforms,depthTest:false,depthWrite:false,
+    vertexShader:`
+      varying vec2 st;
+      void main(){ st=uv; gl_Position=vec4(position.xy,0.,1.); }
+    `,
+    fragmentShader:`
+      varying vec2 st;
+      uniform sampler2D sourceColor,sourceDepth;
+      uniform mat4 inverseProjection;
+      uniform vec2 projectionScale;
+      vec3 positionAt(vec2 uv){
+        vec4 p=inverseProjection*vec4(uv*2.-1.,texture2D(sourceDepth,uv).r*2.-1.,1.);
+        return p.xyz/p.w;
+      }
+      void main(){
+        vec3 p=positionAt(st);
+        vec3 normal=normalize(cross(dFdx(p),dFdy(p)));
+        vec3 base=texture2D(sourceColor,st).rgb;
+        float obscured=0.;
+        vec3 bounce=vec3(0.);
+        vec2 radius=projectionScale*0.39/max(0.45,-p.z);
+        // Interleaved spiral. Ignore distant surfaces and off-screen samples.
+        float a=6.2831853*fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.005837))));
+        vec2 dir=vec2(cos(a),sin(a));
+        for(int i=0;i<20;i++){
+          float t=(float(i)+.55)/20.;
+          dir=mat2(-.73737,.67549,-.67549,-.73737)*dir;
+          vec2 uv=st+radius*dir*(.04+.96*t*t);
+          vec3 v=positionAt(uv)-p;
+          float r=max(.001,length(v));
+          float w=max(0.,(dot(normal,v)-.0025)/r)*(1.-smoothstep(.08,.54,r));
+          w*=step(0.,min(min(uv.x,uv.y),min(1.-uv.x,1.-uv.y)));
+          obscured+=w;
+          bounce+=min(texture2D(sourceColor,uv).rgb,vec3(2.))*w;
+        }
+        vec3 shaded=base*(1.-min(.52,obscured*.092));
+        shaded+=bounce*.026*sqrt(max(base,vec3(.008)));
+        gl_FragColor=vec4(shaded,1.);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `
+  });
+  const quad=new THREE.Mesh(new THREE.PlaneGeometry(2,2),material);
+  quad.frustumCulled=false;
+  const screen=new THREE.Scene(); screen.add(quad);
+  const ortho=new THREE.OrthographicCamera(-1,1,1,-1,0,1);
+  const size=new THREE.Vector2();
+  return {dispose(){target.dispose(); quad.geometry.dispose(); material.dispose();}, render(){
+    renderer.getDrawingBufferSize(size);
+    const ratio=Math.min(1,Math.sqrt(3200000/(size.x*size.y)));
+    target.setSize(Math.max(1,Math.round(size.x*ratio)),Math.max(1,Math.round(size.y*ratio)));
+    uniforms.projectionScale.value.set(camera.projectionMatrix.elements[0]*.5,camera.projectionMatrix.elements[5]*.5);
+    renderer.setRenderTarget(target);
+    renderer.render(scene,camera);
+    renderer.setRenderTarget(null);
+    renderer.render(screen,ortho);
+  }};
+}
+function renderFrame(){
+  if(!bedroomView || !enhanced) return renderer.render(scene,camera);
+  if(!interiorPass) interiorPass=makeInteriorPass();
+  interiorPass.render();
+}
+
 function loop(){
   raf = requestAnimationFrame(loop);
   const dt = Math.min(clock.getDelta(), .05), now = performance.now();
@@ -2898,7 +3017,7 @@ function loop(){
   else stepWalk(dt);
   doors.forEach(d => { const tg = d.open ? d.a1 : d.a0; d.cur += (tg - d.cur) * Math.min(1, dt*6); d.pivot.rotation.y = d.cur; });
   updateSel();
-  renderer.render(scene, camera);
+  renderFrame();
   labelRenderer.render(scene, camera);
 }
 
