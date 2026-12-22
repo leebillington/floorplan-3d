@@ -2373,6 +2373,8 @@ const skirtMat = new THREE.MeshStandardMaterial({color:'#c2b6a3', roughness:.62}
 const trimMat = new THREE.MeshStandardMaterial({color:'#eee6d7', roughness:.5});
 function shapeOf(poly, flip){ const s = new THREE.Shape(); poly.forEach(([x, y], i) => s[i ? 'lineTo' : 'moveTo'](wx(x), flip ? wz(y) : -wz(y))); return s; }
 
+const diffuserGeometry = new THREE.CylinderGeometry(.22,.22,.02,32);
+const diffuserMaterial = new THREE.MeshStandardMaterial({color:'#fff',emissive:'#fff2d6',emissiveIntensity:.3});
 function buildArch(){
   bakePlanLight();
   clearGroup(archFloor); clearGroup(archUp); lampG.clear(); doors.length = 0; colliders = [];
@@ -2390,8 +2392,8 @@ function buildArch(){
     const ceil = new THREE.Mesh(cg, mat('#fbfaf7', {roughness:1})); ceil.position.y = H; ceil.userData.ceiling = true;
     ceil.material.shadowSide = THREE.DoubleSide; ceil.visible = top >= H; archUp.add(ceil);
     if (r.at){
-      const lamp = new THREE.Mesh(new THREE.CylinderGeometry(.22, .22, .02, 32), new THREE.MeshStandardMaterial({color:'#fff', emissive:'#fff2d6', emissiveIntensity:.3}));
-      lamp.position.set(wx(r.at[0]), H - .012, wz(r.at[1])); lamp.visible = top >= H; lampG.add(lamp);
+      const lamp = new THREE.Mesh(diffuserGeometry, diffuserMaterial);
+      lamp.position.set(wx(r.at[0]), H - .012, wz(r.at[1])); lampG.add(lamp);
       const pl = new THREE.PointLight(0xffd9a8, 0, 7, 1.6); pl.position.set(wx(r.at[0]), H - .25, wz(r.at[1])); lampG.add(pl);
     }
   });
@@ -2515,9 +2517,10 @@ function applyLight(){
   glassMat.emissive.set(night ? 0x243756 : 0xc5e5ff);
   glassMat.emissiveIntensity = night ? .18 : .15 + fill*.32;
   const lamps = night ? 1 : soft ? 0 : .35 * warm;
+  diffuserMaterial.emissiveIntensity = .12 + 2.2 * lamps;
   lampG.children.forEach(o => {
     if (o.isPointLight) o.intensity = 5.4 * lamps;
-    else o.material.emissiveIntensity = .12 + 2.2 * lamps;
+    else o.visible = indoors && opt.cut >= H;
   });
   renderer.toneMappingExposure = (night ? 1.21 : indoors ? 1.23 : 1) * 2 ** opt.ev;
   envK = night ? .23 : soft ? .85 : 1 - .32 * warm;
