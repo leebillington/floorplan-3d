@@ -1,0 +1,26 @@
+name: Astra desktop smoke test
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/astra-smoke.yml'
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm run test:astra
+        working-directory: desktop
+      - run: npm run astra
+        working-directory: desktop
+        env:
+          FP_SMOKE: '1'

@@ -70,7 +70,7 @@ function serveAppFile(requestUrl){
   catch { return new Response('Bad Request', { status: 400 }); }
   const rel = decodeURIComponent(pathname).replace(/^\/+/, '');
   const file = path.normalize(path.join(APP_ROOT, rel));
-  if (!file.startsWith(APP_ROOT)) return new Response('Forbidden', { status: 403 });
+  if (!file.startsWith(APP_ROOT + path.sep)) return new Response('Forbidden', { status: 403 });
   return fsp.readFile(file).then(
     data => new Response(data, { headers: { 'content-type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream' } }),
     () => new Response('Not Found', { status: 404 })
@@ -97,10 +97,12 @@ function createWindow(){
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      additionalArguments: process.argv.includes('--floorplan-astra') ? ['--floorplan-astra'] : [],
       backgroundThrottling: false,
       spellcheck: false
     }
   });
+  win.webContents.on('will-navigate', event=>event.preventDefault());
   win.once('ready-to-show', () => win.show());
   if (SMOKE) console.log('[trace] loadURL:', APP_ORIGIN + '/index.html');
   win.loadURL(APP_ORIGIN + '/index.html').then(
@@ -138,8 +140,13 @@ function smokeTest(win){
   win.webContents.on('did-fail-load', (_e, code, desc) => errors.push('did-fail-load ' + code + ' ' + desc));
   win.webContents.on('did-finish-load', () => {
     setTimeout(() => {
-      win.webContents.executeJavaScript('({ svg: !!document.querySelector("svg"), header: !!document.querySelector("header"), three: typeof window.View3D, dsk: typeof window.floorplanDesktop, dskApi: window.floorplanDesktop ? [typeof window.floorplanDesktop.saveDataUrl, typeof window.floorplanDesktop.openText, typeof window.floorplanDesktop.onMenu].join(",") : "" })')
-        .then(probe => {
+      win.webContents.executeJavaScript('({ studio: !!window.importStudio, assistant: !!document.querySelector("#astra"), svg: !!document.querySelector("svg"), header: !!document.querySelector("header"), three: typeof window.View3D, dsk: typeof window.floorplanDesktop, dskApi: window.floorplanDesktop ? [typeof window.floorplanDesktop.saveDataUrl, typeof window.floorplanDesktop.openText, typeof window.floorplanDesktop.onMenu].join(",") : "" })')
+        .then(async probe => {
+          if(process.argv.includes('--floorplan-astra')){
+            if(!probe.studio || !probe.assistant)errors.push('Missing desktop modules');
+            const sdk = await import(require('node:url').pathToFileURL(path.join(__dirname,'..','local-chatgpt-0a36fefeb9','packages/local/dist/index.js')).href);
+            if(typeof sdk.createChatGPT!=='function')errors.push('Missing ChatGPT SDK');
+          }
           console.log('SMOKE_RESULT ' + JSON.stringify({ ok: errors.length === 0, errors, probe }));
           app.exit(errors.length === 0 ? 0 : 1);
         })
@@ -235,7 +242,7 @@ if (!gotLock){
     session.defaultSession.webRequest.onHeadersReceived((details, cb) => {
       if (details.url.startsWith(APP_ORIGIN)){
         cb({ responseHeaders: { ...details.responseHeaders, 'Content-Security-Policy': [
-          "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:"
+          "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' blob: data:; worker-src 'self' blob:"
         ] } });
       } else cb({});
     });
@@ -245,6 +252,7 @@ if (!gotLock){
     if (SMOKE) console.log('[trace] protocol+csp+psb+ipc done, building menu');
 
     registerIpc();
+    if(process.argv.includes('--floorplan-astra')) require('./astra').register(require('electron'),()=>win);
     buildMenu();
     createWindow();
 

@@ -8,6 +8,8 @@
   "license": "MIT",
   "private": true,
   "scripts": {
+    "astra": "node scripts/astra.mjs",
+    "test:astra": "node --test tests/astra.test.js",
     "sync": "node scripts/sync-app.mjs",
     "start": "npm run sync && electron .",
     "dist": "npm run sync && node scripts/fix-wincodesign-cache.mjs && electron-builder --win",

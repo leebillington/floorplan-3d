@@ -27,6 +27,28 @@
 
 ---
 
+## Ask Astra on your Mac
+
+This optional desktop mode uses Sign in with ChatGPT for personal, noncommercial use. GitHub Pages remains a local-in-browser editor without account access. Sign-in uses OpenAI's [local DevKit](https://github.com/openai/sign-in-with-chatgpt-devkit) under its [separate license](https://github.com/openai/sign-in-with-chatgpt-devkit/blob/main/LICENSE). It requires an eligible account with ChatGPT plan usage enabled and GPT-6.3 Astra listed. No API key is required. There is no automatic fallback to billed API calls or another model.
+
+1. In the web editor, choose **File → Export plan JSON**. Keep this file private. It includes the original imported assets.
+2. Install Git and Node.js 24 with npm. For a fresh checkout, run the following in Terminal.
+
+```sh
+git clone https://github.com/leebillington/floorplan-3d.git
+cd floorplan-3d/desktop
+npm run astra
+```
+
+For an existing checkout, pull the latest main branch and run `npm run astra` inside `desktop`. The first launch downloads a pinned DevKit revision and installs its locked dependencies including Electron. Subsequent launches use the local copy. The regular offline build stays independent.
+
+3. In the desktop app, choose **Import**, select your exported JSON and open the project. Desktop and browser projects save separately.
+4. Choose **Ask Astra → Sign in with ChatGPT**. Review plan access in the browser. Credentials are encrypted with the operating system's secure storage. Use **Refresh** to recheck availability and **Manage usage** to check limits.
+5. Expand **Review scene data** before asking. You can turn off the summary. The app sends your question and optional text summary when you press **Ask Astra**. It sends no project file, raw photo or 3D mesh. The summary includes room names and outlines for native rooms, model bounds for imported scenes, and up to 80 separate objects. Items inside a single GLB are not individually accessible. Describe any details you want considered.
+6. Try “Move item 1 six inches to the right” with a separately placed item. A proposed placement can be applied explicitly and undone. Bounds checks do not guarantee clearance from walls or furniture. If the model gives only advice, nothing changes.
+
+Run `npm run test:astra` to test the connection logic with a simulated client. Sign-in and a real response require your own account.
+
 ## 📸 Screenshots
 
 | 2D Plan Editor | 3D Scene |

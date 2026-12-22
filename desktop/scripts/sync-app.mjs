@@ -2,7 +2,7 @@
  * which is what Electron loads and what electron-builder packages.
  * public/ stays the single source of truth for the app code.
  */
-import { cpSync, mkdirSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, cpSync, mkdirSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -12,7 +12,10 @@ const src = join(desktop, '..', 'public');
 const out = join(desktop, 'app');
 
 mkdirSync(out, { recursive: true });
-cpSync(join(src, 'floorplan.html'), join(out, 'index.html'));
+const page=readFileSync(join(src,'floorplan.html'),'utf8');
+cpSync(join(src,'studio.js'),join(out,'studio.js'));
+cpSync(join(desktop,'src','assistant.js'),join(out,'assistant.js'));
+writeFileSync(join(out,'index.html'),page.replace('if(window.importStudio && !DSK)', 'if(window.importStudio)').replace('</body>','<script type="module" src="./assistant.js"></script></body>'));
 if (existsSync(join(src, 'vendor'))){
   cpSync(join(src, 'vendor'), join(out, 'vendor'), { recursive: true });
 } else {

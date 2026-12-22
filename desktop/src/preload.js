@@ -8,6 +8,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('floorplanDesktop', {
   isDesktop: true,
+  astra: process.argv.includes('--floorplan-astra') ? (action,input)=>ipcRenderer.invoke('fp:astra',action,input) : null,
   saveDataUrl: opts => ipcRenderer.invoke('fp:save', opts),
   openText: opts => ipcRenderer.invoke('fp:open', opts),
   onMenu: cb => {
