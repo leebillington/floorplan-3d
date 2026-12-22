@@ -242,8 +242,8 @@ A study records the model filename prefix, dimensions, placement bounds, hidden 
 
 Study packs can include an independent version id, window fill lights, and an optional pair of archived images. Set `id` to `living-v2` for the second study. `daylight` is an array of [plan x in mm, plan y in mm, height in mm, intensity, range in m]. To show **Compare renders**, set `comparison` to true and supply `surfaces/01.png` and `surfaces/02.png`. The comparison displays stills from the original camera setup for each version. It never sends the images to Astra. Live edits remain in the 3D view.
 
-The optional `desktop/scripts/study-cycles.py` script is for an exported room GLB with the matching three camera poses, coordinate system and “Fireplace” camera. It sets up window and pendant lights for this study, packs the imported images and writes a .blend and PNG beside the GLB. It requires Blender 4 or newer. The script is experimental and the in-app stills were produced separately.
+The optional `desktop/scripts/study-cycles.py` script is for an exported room GLB with the matching three camera poses, coordinate system and “Fireplace” camera. It sets up window and pendant lights for this study, packs the imported images and writes a .blend and PNG beside the GLB. The background preview was tested with Blender 5.3.1. Use `--all-views` to render Window and Console as well as Fireplace. Use `--preview` to make a lower-resolution test in a separate set of files. Existing outputs are protected against overwrites. The script renders the source GLB. Later hand-authored Blender edits are stored in the separate .blend and should be rendered directly from that file.
 
 ```sh
-blender --background --factory-startup --python-exit-code 1 --python desktop/scripts/study-cycles.py -- /path/to/Living-Room-02.glb
+blender --background --factory-startup --python-exit-code 1 --python desktop/scripts/study-cycles.py -- /path/to/Living-Room-02.glb --all-views --preview
 ```

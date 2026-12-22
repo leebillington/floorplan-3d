@@ -1,43 +1,55 @@
 """Run from Blender in background mode on the living-room GLB, in a new scene."""
 import bpy
 import sys
-import math
+import argparse
 from pathlib import Path
 from mathutils import Vector
 
 if not bpy.app.background:
     raise RuntimeError("Use a new background process to protect the open document.")
 args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
-source = Path(args[0]).resolve() if args else Path(__file__).with_name("Living-Room-02.glb")
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("source", type=Path, nargs="?", default=Path(__file__).with_name("Living-Room-02.glb"))
+parser.add_argument("--all-views", action="store_true", help="Also render the Window and Console cameras")
+parser.add_argument("--preview", action="store_true", help="Make separate, low-sample previews")
+opts = parser.parse_args(args)
+source = opts.source.resolve()
 if not source.is_file():
     raise FileNotFoundError(source)
-target = source.with_name(source.stem + "-Cycles.blend")
-image = source.with_name(source.stem + "-Cycles.png")
-if target.exists() or image.exists():
-    raise FileExistsError("Move the previous render and its .blend before rerunning.")
+prefix = source.stem + ("-Preview" if opts.preview else "-Cycles")
+target = source.with_name(prefix + ".blend")
+views = ["Fireplace", "Window", "Console"] if opts.all_views else ["Fireplace"]
+images = [source.with_name(prefix + ("" if i == 0 else "-" + name) + ".png") for i,name in enumerate(views)]
+for path in [target, *images]:
+    if path.exists():
+        raise FileExistsError(f"Move the previous output before rerunning: {path}")
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.import_scene.gltf(filepath=str(source))
 scene = bpy.context.scene
 scene.render.engine = 'CYCLES'
-scene.cycles.samples = 128
+scene.cycles.samples = 6 if opts.preview else 48
+scene.cycles.adaptive_threshold = .035
 scene.cycles.use_denoising = True
 scene.cycles.max_bounces = 8
 scene.cycles.diffuse_bounces = 4
 scene.cycles.sample_clamp_indirect = 6
 scene.render.resolution_x = 1800
 scene.render.resolution_y = 1200
-scene.render.resolution_percentage = 100
+scene.render.resolution_percentage = 40 if opts.preview else 100
 scene.render.image_settings.file_format = 'PNG'
-scene.render.filepath = str(image)
+scene.render.filepath = '//' + images[0].name
 scene.view_settings.view_transform = 'AgX'
-scene.view_settings.exposure = -0.3
+scene.view_settings.look = 'AgX - Medium High Contrast'
+scene.view_settings.exposure = -.78
 world = bpy.data.worlds.new('Sky')
 scene.world = world
-world.use_nodes = True
+if not world.node_tree:
+    world.use_nodes = True
 bg = world.node_tree.nodes.get("Background")
 bg.inputs[0].default_value = (0.84, 0.91, 1.0, 1.0)
 bg.inputs[1].default_value = .29
-scene.camera = next(o for o in scene.objects if o.type == 'CAMERA' and o.name.startswith('Fireplace'))
+cameras = [next(o for o in scene.objects if o.type == 'CAMERA' and o.name.startswith(name)) for name in views]
+scene.camera = cameras[0]
 for camera in [o for o in scene.objects if o.type == 'CAMERA']:
     camera.data.clip_start = .025
     camera.data.clip_end = 100
@@ -63,7 +75,7 @@ area("Pendant",(-4.285,-2.12,1.736),(-4.285,-2.12,.49),.22,.22,9,(1,.66,.36))
 for obj in scene.objects:
     if obj.type=='MESH' and obj.data.uv_layers and obj.data.materials:
         for mat in obj.data.materials:
-            if not mat or not mat.use_nodes or mat.get("studyFinish"):
+            if not mat or not mat.node_tree or mat.get("studyFinish"):
                 continue
             mat["studyFinish"]=True
             nodes=mat.node_tree.nodes
@@ -81,5 +93,8 @@ for obj in scene.objects:
             links.new(noise.outputs['Fac'],bump.inputs['Height'])
             links.new(bump.outputs['Normal'],shader.inputs['Normal'])
 bpy.ops.file.pack_all()
-bpy.ops.wm.save_as_mainfile(filepath=str(target))
-bpy.ops.render.render(write_still=True)
+bpy.ops.wm.save_as_mainfile(filepath=str(target), compress=True)
+for camera, path in zip(cameras, images):
+    scene.camera = camera
+    scene.render.filepath = str(path)
+    bpy.ops.render.render(write_still=True)
