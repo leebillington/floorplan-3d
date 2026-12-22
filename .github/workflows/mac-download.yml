@@ -8,7 +8,7 @@ permissions:
   contents: read
 jobs:
   package:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 15
     defaults:
       run:
@@ -99,4 +99,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum -c SHA256.txt
+          if gh release view mac-preview-1 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then exit 0; fi
           gh release create "mac-preview-${GITHUB_RUN_NUMBER}" FloorPlan3D-arm64.zip SHA256.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Floor Plan 3D · Apple silicon preview $GITHUB_RUN_NUMBER" --notes "For personal, noncommercial use. Includes the OpenAI Sign in with ChatGPT DevKit and licenses. Ad hoc signed, not notarized. Unzip and move Floor Plan 3D to Applications. Choose Ask Astra to connect an eligible ChatGPT account. Use File → Export plan JSON in the browser editor and Import in the app to transfer a project."
