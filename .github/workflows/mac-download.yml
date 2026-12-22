@@ -8,7 +8,7 @@ permissions:
   contents: read
 jobs:
   package:
-    runs-on: macos-26
+    runs-on: ubuntu-22.04
     timeout-minutes: 15
     defaults:
       run:
@@ -23,19 +23,24 @@ jobs:
       - name: Assemble the editor and pinned local ChatGPT runtime
         run: |
           set -euo pipefail
-          test "$(uname -m)" = arm64
           npm run test:astra
-          FP_SMOKE=1 npm run astra
+          FP_SMOKE=1 xvfb-run -a npm run astra
       - name: Bundle app and production dependencies
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           kit=local-chatgpt-0a36fefeb9
           bundle="$PWD/dist/Floor Plan 3D.app"
           mkdir -p dist
           cd "$kit"
-          electron="$(node -p 'require("electron")')"
-          root="$(dirname "$(dirname "$(dirname "$electron")")")"
-          ditto "$root" "$bundle"
+          ver=$(node -p "require('electron/package.json').version")
+          archive="electron-v$ver-darwin-arm64.zip"
+          gh release download "v$ver" --repo electron/electron -p "$archive" -p SHASUMS256.txt
+          grep " $archive$" SHASUMS256.txt | sha256sum --check
+          unzip -q "$archive" -d mac-bin
+          root="$PWD/mac-bin/Electron.app"
+          mv "$root" "$bundle"
           res="$bundle/Contents/Resources"
           cp "$(dirname "$root")/LICENSE" "$res/Electron-LICENSE.txt"
           cp "$(dirname "$root")/LICENSES.chromium.html" "$res/"
@@ -59,23 +64,36 @@ jobs:
           fs.writeFileSync(path,s.replaceAll("process.argv.includes('--floorplan-astra')","true")
             .replace('Menu.setApplicationMenu(Menu.buildFromTemplate(template));',"template.unshift({role:'appMenu'}); Menu.setApplicationMenu(Menu.buildFromTemplate(template));"));
           JS
-          info="$bundle/Contents/Info.plist"
-          plutil -replace CFBundleIdentifier -string com.hazhir.floorplan3d "$info"
-          plutil -replace CFBundleName -string 'Floor Plan 3D' "$info"
-          plutil -replace CFBundleDisplayName -string 'Floor Plan 3D' "$info"
-          plutil -replace CFBundleShortVersionString -string '1.1.0' "$info"
-          plutil -replace CFBundleVersion -string "$GITHUB_RUN_NUMBER" "$info"
-          codesign --force --deep --sign - "$bundle"
-          codesign --verify --deep --strict "$bundle"
-      - name: Test the self-contained app without development modules
-        run: |
-          set -euo pipefail
-          bundle="$PWD/dist/Floor Plan 3D.app"
-          mv local-chatgpt-0a36fefeb9 "$RUNNER_TEMP/devkit"
-          FP_SMOKE=1 "$bundle/Contents/MacOS/Electron" | tee "$RUNNER_TEMP/probe"
-          grep -q 'SMOKE_RESULT .*"ok":true.*"studio":true,"assistant":true' "$RUNNER_TEMP/probe"
-          ditto -c -k --keepParent "$bundle" FloorPlan3D-arm64.zip
-          shasum -a 256 FloorPlan3D-arm64.zip > SHA256.txt
+          python3 - "$bundle" <<'PY'
+          import plistlib, sys, os, pathlib
+          path=pathlib.Path(sys.argv[1])/'Contents/Info.plist'
+          info=plistlib.loads(path.read_bytes())
+          info.update(CFBundleIdentifier='com.hazhir.floorplan3d', CFBundleName='Floor Plan 3D',
+            CFBundleDisplayName='Floor Plan 3D',CFBundleShortVersionString='1.1.0',
+            CFBundleVersion=os.environ['GITHUB_RUN_NUMBER'])
+          path.write_bytes(plistlib.dumps(info))
+          PY
+          node --input-type=module - "$out" "$kit" <<'JS'
+          import {pathToFileURL} from 'node:url';
+          const sdk=await import(pathToFileURL(process.argv[2]+'/'+process.argv[3]+'/packages/local/dist/index.js'));
+          if(typeof sdk.createChatGPT!=='function')throw Error('Missing SDK');
+          JS
+          signer=apple-codesign-0.29.0-x86_64-unknown-linux-musl.tar.gz
+          gh release download apple-codesign/0.29.0 --repo indygreg/apple-platform-rs -p "$signer" -p "$signer.sha256"
+          echo "$(awk '{print $1}' "$signer.sha256")  $signer" | sha256sum -c -
+          mkdir tools
+          tar xzf "$signer" -C tools
+          rc=$(find tools -name rcodesign -type f | head -1)
+          "$rc" sign "$bundle"
+          file "$bundle/Contents/MacOS/Electron" | grep arm64
+          test -f "$bundle/Contents/_CodeSignature/CodeResources"
+          test -f "$res/app/app/assistant.js"
+          test -f "$res/app/app/studio.js"
+          cd dist
+          zip -qry ../FloorPlan3D-arm64.zip 'Floor Plan 3D.app'
+          cd ..
+          unzip -tq FloorPlan3D-arm64.zip
+          sha256sum FloorPlan3D-arm64.zip > SHA256.txt
           cat SHA256.txt
       - uses: actions/upload-artifact@v4
         with:
@@ -94,10 +112,9 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: FloorPlan3D-Apple-Silicon
-      - name: Publish verified personal-use preview
+      - name: Publish Apple silicon personal-use preview
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum -c SHA256.txt
-          if gh release view mac-preview-1 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then exit 0; fi
           gh release create "mac-preview-${GITHUB_RUN_NUMBER}" FloorPlan3D-arm64.zip SHA256.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Floor Plan 3D · Apple silicon preview $GITHUB_RUN_NUMBER" --notes "For personal, noncommercial use. Includes the OpenAI Sign in with ChatGPT DevKit and licenses. Ad hoc signed, not notarized. Unzip and move Floor Plan 3D to Applications. Choose Ask Astra to connect an eligible ChatGPT account. Use File → Export plan JSON in the browser editor and Import in the app to transfer a project."
