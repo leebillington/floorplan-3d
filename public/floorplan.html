@@ -228,8 +228,68 @@ main.drawer-panel #fab{opacity:0;visibility:hidden}
   "three/addons/":"./vendor/addons/"
 }}
 </script>
-</head>
+<style>
+#studio,#studio *{box-sizing:border-box}
+#studio{position:fixed;margin:auto;inset:0;width:min(900px,94vw);max-height:93dvh;padding:0;border:none;border-radius:20px;background:#fffdfa;color:#302e2a;box-shadow:0 26px 100px #17151242;font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;overflow:auto}
+#studio::backdrop{background:#17262480;backdrop-filter:blur(5px)}
+#studio [hidden],#stDrop[hidden],#stBar[hidden]{display:none!important}
+#studio button,#stBar button,#stOpen{cursor:pointer;border:0;border-radius:8px;font:inherit;font-weight:600;padding:9px 14px;background:#eeeae3;color:#343631}
+#studio button:disabled{opacity:.4;cursor:default}
+#stOpen,#studio #stApply{background:#20595a;color:white}
+#stOpen{padding:7px 12px;white-space:nowrap}
+#studio button:hover,#stOpen:hover,#stBar button:hover{filter:brightness(.94)}
+#studio .stHead,#studio footer,.stExamples{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+#studio .stHead{padding:24px 28px 18px;justify-content:space-between}
+#studio h2{font-size:25px;letter-spacing:-.8px;margin:4px 0 0;font-weight:620}
+#studio .stHead small{font-size:10px;letter-spacing:1.7px;font-weight:700;color:#49736e}
+#studio #stClose{font-size:23px;line-height:1;background:transparent}
+#stHome{padding:0 28px 20px}
+#studio #stBrowse{width:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:9px;padding:52px 16px;border:1.5px dashed #739e95;background:#edf4f0;color:#215955;border-radius:14px}
+#stBrowse strong{font-size:19px;letter-spacing:-.4px}
+#stBrowse span,#studio #stMeta,#studio #stInfo,#stPrivacy,.stExamples,.stTypes{font-size:13px;color:#65655f;font-weight:400}
+.stTypes{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;padding:22px 0}
+.stTypes b{display:block;margin-bottom:3px;color:#292d29;font-size:14px}
+#studio .stExamples button{color:#215955;padding:5px 10px;background:#edf4f0}
+#studio footer{padding:17px 28px;border-top:1px solid #eae6df;justify-content:flex-end}
+#stPrivacy{margin-right:auto;flex:1;min-width:150px}
+#stWork{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(285px,1fr);padding:0 28px 22px;gap:24px}
+.stStage{display:flex;position:relative;background:#edeae4;border-radius:13px;overflow:hidden;min-height:395px}
+#stPreview{position:absolute;inset:12px 12px 42px;display:flex;align-items:center;justify-content:center;overflow:hidden}
+#stPreview canvas{display:block;touch-action:none;max-width:100%;max-height:100%;object-fit:contain}
+#stCaption{position:absolute;bottom:12px;left:8px;right:8px;font-size:12px;color:#585953;text-align:center}
+#stFile,#stMeta{display:block;overflow-wrap:anywhere}
+#studio label{display:grid;gap:5px;font-size:12px;font-weight:600;color:#53534d;margin-top:12px;min-width:0}
+#studio input:not([type=file]),#studio select{min-width:0;width:100%;border-radius:7px;padding:9px;border:1px solid #d8d6cd;background:white;font:14px system-ui;color:#252722}
+#studio input[type=range]{accent-color:#225b5b}
+#studio .stPair{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#studio #stInfo{margin:14px 0 0;line-height:1.5}
+#stStatus:not(:empty){padding:12px 24px;color:#913919;background:#fff1df;overflow-wrap:anywhere}
+#stDrop{position:fixed;inset:15px;display:grid;place-items:center;border:3px dashed #346c65;border-radius:15px;background:#e9f6f1ef;color:#20595a;font-size:26px;font-weight:bold;pointer-events:none;z-index:999}
+#stBar{display:flex;align-items:center;gap:6px;padding:10px 0;flex-wrap:wrap;font-size:12px}
+#stBar button{padding:5px 8px}
+#stBar input{width:85px;accent-color:#20595a}
+@media(max-width:700px){#stWork{grid-template-columns:1fr;gap:14px;padding:0 16px 16px}.stStage{min-height:230px}#studio .stHead,#studio footer,#stHome{padding:16px}#studio #stBrowse{padding:26px 10px}.stTypes{gap:9px;font-size:11px}#studio footer{position:sticky;bottom:0;background:#fffdfa}#stPrivacy{flex-basis:100%;font-size:11px}#studio h2{font-size:21px}}
+</style></head>
 <body>
+<dialog id="studio" aria-labelledby="studioTitle">
+  <div class="stHead"><div><small>FLOOR PLAN 3D &nbsp; / &nbsp; IMPORT</small><h2 id="studioTitle">Bring your space in</h2></div><button id="stClose" aria-label="Close import">×</button></div>
+  <div id="stHome">
+    <button id="stBrowse"><svg viewBox="0 0 52 52" width="50" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M6 29v12q0 5 5 5h30q5 0 5-5V29M26 34V6M15 17 26 6l11 11"/></svg><strong>Drop a file here or browse</strong><span>3D models, photos, floor plans or a saved project</span></button>
+    <div class="stTypes"><div><b>3D model</b>GLB · OBJ · STL</div><div><b>Photo or plan</b>JPG · PNG · WebP</div><div><b>Saved project</b>Floor Plan JSON</div></div>
+    <div class="stExamples">Try an example <button id="stDemoPlan">Floor plan</button><button id="stDemoModel">3D stool</button></div>
+  </div>
+  <div id="stWork" hidden>
+    <div class="stStage"><div id="stPreview"></div><span id="stCaption"></span></div>
+    <div class="stEdit"><strong id="stFile"></strong><small id="stMeta"></small>
+    <label>Use as<select id="stUse"></select></label>
+    <div id="stFields"></div><p id="stInfo"></p></div>
+  </div>
+  <div id="stStatus" role="status" aria-live="polite"></div>
+  <footer><span id="stPrivacy">Files stay in this browser. Export a project to keep a copy.</span>
+    <button id="stBack" hidden>Choose another</button><button id="stApply" hidden>Place model</button></footer>
+  <input hidden type="file" id="stPick" accept=".glb,.obj,.stl,.png,.jpg,.jpeg,.webp,.json">
+</dialog>
+<div id="stDrop" hidden>Drop to preview</div>
 <div class="app">
   <header>
     <div class="grp" id="paneBtns">
@@ -237,6 +297,7 @@ main.drawer-panel #fab{opacity:0;visibility:hidden}
       <button class="btn chip" id="tgPanel">Properties ◨</button>
     </div>
     <div class="brand"><b>Floor Plan 3D</b><span id="subtitle">Original plan 1:60 · Units: mm</span></div>
+    <button id="stOpen" title="Import a 3D model, photo or project">＋ Import</button>
     <div class="grp seg" id="viewSeg" title="Switch 2D / 3D (T)">
       <span class="pill"></span>
       <button class="btn" data-view="2d">2D Plan</button>
@@ -308,6 +369,7 @@ main.drawer-panel #fab{opacity:0;visibility:hidden}
       <h4>Rooms · click to fly there</h4>
       <div id="roomList"></div>
     </div>
+    <div id="stBar" hidden><b>Plan overlay</b><input aria-label="Overlay opacity" type="range" id="stOpacity" min="0" max="100"><button id="stAlign">Align</button><button id="stRemove">Remove</button></div>
     <div id="lib"></div>
   </aside>
 
@@ -315,7 +377,7 @@ main.drawer-panel #fab{opacity:0;visibility:hidden}
     <svg id="plan" class="tool-select" font-family="-apple-system,'Segoe UI',Roboto,'Helvetica Neue',sans-serif">
       <defs id="defs"></defs>
       <g id="gGrid"></g>
-      <g id="gRooms"></g>
+      <g id="gRooms"></g><g id="gReference" pointer-events="none"></g>
       <g id="gFurn"></g>
       <g id="gWalls"></g>
       <g id="gOpen"></g>
@@ -363,7 +425,7 @@ main.drawer-panel #fab{opacity:0;visibility:hidden}
  *  Right:  3370/240/2760/240/3950 = 10560
  * ============================================================ */
 // Walls: [x0,y0,x1,y1,type]  b=bearing (black) e=exterior n=removable non-bearing low=low wall
-const WALLS = [
+let WALLS = [
   // Top exterior wall
   [1580,-240,2120,0,'b'],[1580,0,1820,300,'b'],[2120,-240,4580,0,'e'],[4580,-240,5140,0,'e'],
   [5760,-240,6050,0,'e'],[6050,-240,6600,0,'b'],[6360,0,6600,300,'b'],[6600,-240,9960,0,'e'],
@@ -391,7 +453,7 @@ const WALLS = [
   [6083,4600,6323,6610,'n'],[6323,6370,9960,6610,'n'],
 ];
 // Windows
-const WINS = [
+let WINS = [
   [5140,-240,5760,0],[1580,300,1820,3370],[-240,3370,1580,3610],[2180,3825,2420,4430],
   [10510,6370,12090,6610],[11850,6610,12090,9960],
   // Bay windows (master bedroom / children's room)
@@ -399,7 +461,7 @@ const WINS = [
   [10510,4110,11130,4210],[11030,4210,11130,5785],[10510,5785,11130,5885],
 ];
 // Swing doors: opening, hinge point, close direction, open direction, leaf width
-const DOORS = [
+let DOORS = [
   {name:'Kids Room Door',rect:[4580,2400,4820,3280],h:[4580,3280],c:[0,-1],o:[-1,0],len:880},
   {name:'Master Bedroom Door',rect:[6360,2400,6600,3280],h:[6600,3280],c:[0,-1],o:[1,0],len:880},
   {name:'Master Bath Door',rect:[6360,1198,6600,1983],h:[6360,1198],c:[0,1],o:[-1,0],len:785},
@@ -408,12 +470,12 @@ const DOORS = [
   {name:'Entry Door',rect:[4580,8310,4820,9200],h:[4820,9200],c:[0,-1],o:[1,0],len:890,entry:true},
 ];
 // Sliding doors
-const SLIDES = [
+let SLIDES = [
   {rect:[10270,7400,10510,9770],v:true},
   {rect:[1275,4950,2090,5190],v:false},
 ];
 const R = (x0,y0,x1,y1) => [[x0,y0],[x1,y0],[x1,y1],[x0,y1]];
-const ROOMS = [
+let ROOMS = [
   {id:'master', name:'Master Bedroom', poly:R(6600,0,10270,3370), mat:'wood', at:[8435,2420]},
   {id:'mbath', name:'Master Bath', poly:R(4820,0,6360,2080), mat:'antislip', at:[5980,1780]},
   {id:'kid', name:"Kids' Room", poly:R(1820,0,4580,3370), mat:'wood', at:[3380,2330]},
@@ -508,18 +570,18 @@ function defaultFurniture(){ return [
 ];}
 
 function defaultState(){
-  const rooms = {}; ROOMS.forEach(r => rooms[r.id] = {name:r.name, mat:r.mat});
+  const rooms = {}; sampleLayout.rooms.forEach(r => rooms[r.id] = {name:r.name, mat:r.mat});
   return {furniture:defaultFurniture(), rooms, demolished:[], measures:[]};
 }
 
-const STORE = 'huxing-design-v1';
+const STORE = 'huxing-design-v1' + (new URLSearchParams(location.search).has('practice') ? '-practice' : '');
 function load(){
   try { const s = JSON.parse(localStorage.getItem(STORE)); if (s && Array.isArray(s.furniture)) return fixState(s); } catch(e) {}
   return null;
 }
 function fixState(s){
   const d = defaultState();
-  s.rooms = Object.assign(d.rooms, s.rooms || {});
+  if (!s.roomBox) s.rooms = Object.assign(d.rooms, s.rooms || {});
   s.demolished = s.demolished || []; s.measures = s.measures || [];
   return s;
 }
@@ -534,13 +596,36 @@ const svg = $('#plan');
 
 
 /* ======================= State / history / storage ======================= */
+
+const sampleLayout={walls:WALLS,wins:WINS,doors:DOORS,slides:SLIDES,rooms:ROOMS,bounds:{...BOUNDS}};
+let lastShape='';
+function syncLayout(){
+  const shape=JSON.stringify(state.roomBox||null);
+  if(shape===lastShape)return;
+  const changed=!!lastShape;lastShape=shape;
+  const b=state.roomBox;
+  if(b){
+    const {w,d}=b,x=6000-w/2,y=5300-d/2,X=x+w,Y=y+d;
+    WALLS=[[x-120,y-120,X+120,y,'e'],[x-120,Y,X+120,Y+120,'e'],[x-120,y,x,Y,'e'],[X,y,X+120,Y,'e']];
+    ROOMS=[{id:'studio',name:'My room',mat:'wood',poly:R(x,y,X,Y),at:[6000,5300]}];
+    DOORS=[];WINS=[];SLIDES=[];
+    Object.assign(BOUNDS,{x:x-950,y:y-950,w:w+1900,h:d+1900});
+  }else{
+    ({walls:WALLS,wins:WINS,doors:DOORS,slides:SLIDES,rooms:ROOMS}=sampleLayout);
+    Object.assign(BOUNDS,sampleLayout.bounds);
+  }
+  $('#vBed').hidden=!!b;ui.sel=null;ui.mA=null;ui.mCur=null;
+  renderOpenings();renderDims();
+  if(changed)fitView();
+}
+
 let state = load() || defaultState();
 const ui = {tool:'select', sel:null, mA:null, mCur:null,
   layers:{dims:true, labels:true, furn:true, grid:false, bearing:false, wallSnap:true}};
 let view = {x0:0, y0:0, s:.06};
 const undoStack = [], redoStack = [];
 
-function save(){ try { localStorage.setItem(STORE, JSON.stringify(state)); } catch(e) {} }
+function save(){ try { localStorage.setItem(STORE, JSON.stringify(state)); } catch(e) {toast('Autosave unavailable. Export a copy now.')} }
 const snap = () => JSON.stringify(state);
 function commit(before){ undoStack.push(before); if (undoStack.length > 150) undoStack.shift(); redoStack.length = 0; save(); }
 function mutate(fn){ const b = snap(); fn(); commit(b); renderAll(); }
@@ -748,7 +833,7 @@ function renderOpenings(){
     else { const L = x1-x0, m = (y0+y1)/2; s += `<rect x="${x0}" y="${m-45}" width="${L*.55}" height="40" fill="#fff" ${DS}/><rect x="${x1-L*.55}" y="${m+5}" width="${L*.55}" height="40" fill="#fff" ${DS}/>`; }
   });
   // Entry marker
-  s += `<path d="M3350 8755H4350M4150 8600L4400 8755L4150 8910" fill="none" stroke="#b5653a" stroke-width="2" vector-effect="non-scaling-stroke"/>
+  if (!state.roomBox) s += `<path d="M3350 8755H4350M4150 8600L4400 8755L4150 8910" fill="none" stroke="#b5653a" stroke-width="2" vector-effect="non-scaling-stroke"/>
         <text x="3380" y="8600" font-size="200" fill="#b5653a">Entry</text>`;
   $('#gOpen').innerHTML = s;
 }
@@ -776,7 +861,8 @@ function renderDims(){
     return s;
   };
   const g = $('#gDims');
-  g.innerHTML =
+  const b=state.roomBox;
+  g.innerHTML = b ? chain(true,5300-b.d/2-400,6000-b.w/2,[b.w])+chain(false,6000-b.w/2-400,5300-b.d/2,[b.d]) :
     chain(true,-750,0,[1580,240,2760,240,1540,240,3670]) + chain(true,-1250,0,[10270]) +
     chain(true,11350,0,[2180,240,2160,240,5450,240,1340]) + chain(true,11850,0,[11850]) +
     chain(false,-800,0,[3370,1580,240,2770,240,2360]) + chain(false,-1300,0,[10560]) +
@@ -833,6 +919,7 @@ function renderSel(){
 }
 
 function renderAll(){
+  syncLayout(); window.importStudio?.overlay();
   renderGrid(); renderRooms(); renderFurn(); renderWalls(); renderLabels(); renderMeasure(); renderSel(); renderPanel(); updateHeader();
   window.View3D?.sync();
 }
@@ -966,7 +1053,7 @@ function roomPanel(r){
       <div><small>Width</small><span class="big">${x1-x0}</span> mm</div>
       <div><small>Depth</small><span class="big">${y1-y0}</span> mm</div></div>
     <div class="muted">${`Wall area (2.8m ceiling, openings not deducted) ≈ ${fmt(perim(r.poly)*2.8,1)} m²`}</div></section>
-  <section><h3>Flooring</h3><div class="mats">${mats}</div>
+  <section><h3>Flooring</h3>${st.surface?'<p>Custom finish in 3D. Select a material below to restore standard flooring.</p>':''}<div class="mats">${mats}</div>
     <div class="total"><span>Estimated cost</span><b>¥${Math.round(a*MATS[st.mat].price*1.05).toLocaleString()}</b></div></section>
   <section><h3>Furniture in room <small>${`${inside.length} items`}</small></h3>
     <table>${inside.map(f => `<tr class="click" data-fid="${f.id}"><td>${esc(f.name)}</td><td class="r muted">${f.w}×${f.d}</td></tr>`).join('') || `<tr><td class="muted">None</td></tr>`}</table>
@@ -975,7 +1062,7 @@ function roomPanel(r){
 function bindRoomPanel(){
   const id = ui.sel.id;
   $('#rName').onchange = e => mutate(() => state.rooms[id].name = e.target.value.trim() || state.rooms[id].name);
-  document.querySelectorAll('#panel [data-mat]').forEach(b => b.onclick = () => mutate(() => state.rooms[id].mat = b.dataset.mat));
+  document.querySelectorAll('#panel [data-mat]').forEach(b => b.onclick = () => mutate(() => {state.rooms[id].mat = b.dataset.mat; delete state.rooms[id].surface; delete state.rooms[id].repeat}));
   document.querySelectorAll('#panel tr[data-fid]').forEach(tr => tr.onclick = () => select({kind:'furn', id:tr.dataset.fid}));
   $('#back').onclick = () => select(null);
 }
@@ -989,7 +1076,7 @@ function furnPanel(f){
       <label>Center X (mm)<input type="number" id="fX" value="${Math.round(f.cx)}" step="10"></label>
       <label>Center Y (mm)<input type="number" id="fY" value="${Math.round(f.cy)}" step="10"></label>
       <label>Rotation (°)<input type="number" id="fR" value="${f.rot}" step="15"></label>
-      <label>Color<input type="color" id="fC" value="${f.color}"></label>
+      ${f.asset?`<label>Height (mm)<input type="number" id="fH" value="${f.height}" min="1"></label><label>Above floor (mm)<input type="number" id="fLift" value="${f.lift||0}" min="0"></label>`:`<label>Color<input type="color" id="fC" value="${f.color}"></label>`}
     </div>
     <div class="muted" style="margin-top:8px">Footprint ${fmt(f.w*f.d/1e6)} m²</div>
     <div class="actions">
@@ -1006,7 +1093,8 @@ function bindFurnPanel(f){
   num('#fW', (g,v) => g.w = Math.max(50, Math.round(v)));
   num('#fD', (g,v) => g.d = Math.max(50, Math.round(v)));
   num('#fX', (g,v) => g.cx = v); num('#fY', (g,v) => g.cy = v); num('#fR', (g,v) => g.rot = norm(v));
-  $('#fC').onchange = e => upd(g => g.color = e.target.value);
+  if(f.asset){num('#fH',(g,v)=>g.height=Math.max(1,v));num('#fLift',(g,v)=>g.lift=Math.max(0,v))}
+  else $('#fC').onchange = e => upd(g => g.color = e.target.value);
   $('#aRot').onclick = () => rotateSel(90);
   $('#aDup').onclick = duplicateSel;
   $('#aDel').onclick = deleteSel;
@@ -1445,6 +1533,7 @@ function applyImport(txt){
   catch(err){ toast('Invalid file format'); }
 }
 $('#importJson').onclick = async () => {
+  if(window.importStudio && !DSK){window.importStudio.openStudio();return}
   if (DSK){                                                          // native Open dialog in the desktop app
     try { const f = await DSK.openText({ filters: [{ name: 'Plan JSON', extensions: ['json'] }] }); if (f) applyImport(f.content); }
     catch(err){ toast('Could not open the file'); }
@@ -1564,7 +1653,7 @@ function init(){
     const f = getF(fdrag.id), g = groundAt(e.clientX, e.clientY); if (!f || !g) return;
     fdrag.moved = true; cv.style.cursor = 'grabbing';
     [f.cx, f.cy] = snapMove(f, g.x - fdrag.ox, g.y - fdrag.oy);
-    furnG.children.find(o => o.userData.fid === f.id)?.position.set(wx(f.cx), 0, wz(f.cy));   // while dragging, only move the model; full sync on release
+    furnG.children.find(o => o.userData.fid === f.id)?.position.set(wx(f.cx), M(f.lift||0), wz(f.cy));   // while dragging, only move the model; full sync on release
     if(bedroomView && enhanced) lightBeds();
   });
   const endF = e => {
@@ -1998,6 +2087,7 @@ function bedding(g,w,d,c) {
 }
 
 function buildFurniture(f){
+  if(f.asset){const model=window.importStudio?.instance(f); if(model)return model;}
   const g = new THREE.Group(), w = M(f.w), d = M(f.d), c = f.color || '#ddd', bz = -d/2, R = rng(Math.round(f.w*7 + f.d*13 + f.cx + f.cy));
   switch (f.type){
     case 'bed': bedding(g,w,d,c); break;
@@ -2471,7 +2561,7 @@ function buildFurniture(f){
 }
 
 /* ======================= Building ======================= */
-function clearGroup(g){ g.traverse(o => { if (o.geometry) o.geometry.dispose(); if(o.isPointLight) o.dispose(); }); g.clear(); }
+function clearGroup(g){ g.traverse(o => { if (o.geometry && !o.userData.studioShared) o.geometry.dispose(); if(o.isPointLight) o.dispose(); }); g.clear(); }
 function wallBox([x0, y0, x1, y1], yb, yt, m){
   if (yt - yb <= .001) return;
   const o = new THREE.Mesh(new THREE.BoxGeometry(M(x1-x0), yt-yb, M(y1-y0)), m || [wallMat, wallMat, capMat, wallMat, wallMat, wallMat]);
@@ -2496,7 +2586,7 @@ function buildArch(){
   clearGroup(archFloor); clearGroup(archUp); lampG.clear(); doors.length = 0; colliders = [];
   const top = opt.cut;
   ROOMS.forEach(r => {
-    const m = floorMat(state.rooms[r.id].mat), bay = r.counted === false;
+    const base = floorMat(state.rooms[r.id].mat), m=window.importStudio?.floor(r.id,base)||base, bay = r.counted === false;
     const geo = bay ? new THREE.ExtrudeGeometry(shapeOf(r.poly), {depth:.45, bevelEnabled:false}) : new THREE.ShapeGeometry(shapeOf(r.poly));
     geo.rotateX(-Math.PI/2);
     mapPlanUV(geo);
@@ -2520,7 +2610,7 @@ function buildArch(){
     colliders.push([wx(w[0]), wz(w[1]), wx(w[2]), wz(w[3])]);
   });
   // Lintels above door and bay-window openings
-  [...DOORS.map(d => [d.rect, 2.1]), ...SLIDES.map(s => [s.rect, s.v ? 2.4 : 2.1]), [[10270,800,10510,2600], 2.4], [[10270,4260,10510,5740], 2.4]]
+  [...DOORS.map(d => [d.rect, 2.1]), ...SLIDES.map(s => [s.rect, s.v ? 2.4 : 2.1]), ...(state.roomBox?[]:[[[10270,800,10510,2600], 2.4], [[10270,4260,10510,5740], 2.4]])]
     .forEach(([r, h]) => { if (top > h) wallBox(r, h, top); });
   WINS.forEach((r, i) => {
     const sill = i === 0 ? 1.4 : i >= 6 ? .45 : .9, head = 2.4;
@@ -2596,7 +2686,7 @@ function buildLabels(){
 // rebuild only what changed
 function sync(force){
   if (!inited || (!active && !force)) return;
-  const a = JSON.stringify([state.rooms, state.demolished, opt.cut]), f = JSON.stringify(state.furniture), l = JSON.stringify([state.rooms, opt.cut]);
+  const a = JSON.stringify([state.roomBox,state.rooms, state.demolished, opt.cut]), f = JSON.stringify(state.furniture), l = JSON.stringify([state.rooms, opt.cut]);
   if (force || a !== sigArch){ sigArch = a; buildArch(); }
   if (force || f !== sigFurn){ sigFurn = f; buildFurn(); }
   if (force || l !== sigLabels){ sigLabels = l; buildLabels(); }
@@ -2632,6 +2722,7 @@ function applyLight(){
   ground.material.color.set(night ? 0x434f66 : soft ? 0xe3e5e8 : 0xeeeae3);
   const fill = night ? 0 : (soft ? 1.65 : 1.35 - .68*warm) * (indoors ? 1.35 : 1);
   Object.values(floorMats).forEach(m => { m.lightMapIntensity = fill; });
+  archFloor.children.forEach(o=>{if(o.material?.lightMap)o.material.lightMapIntensity=fill});
   glassMat.emissive.set(night ? 0x243756 : 0xc5e5ff);
   glassMat.emissiveIntensity = night ? .18 : .15 + fill*.32;
   const lamps = night ? 1 : soft ? 0 : .35 * warm;
@@ -2830,7 +2921,8 @@ function setMode(m){
     window.select(null);
     if (opt.cut < H){ opt.cut = H; syncCutBtns(); sync(); }
     orbit.enabled = false; fly = null;
-    camera.position.set(wx(4200), 1.6, wz(8755)); camera.lookAt(wx(7000), 1.5, wz(8755));   // outside the entry door
+    if(state.roomBox){ camera.position.set(0,1.6,state.roomBox.d/4000);camera.lookAt(0,1.5,0); }
+    else camera.position.set(wx(4200), 1.6, wz(8755)); camera.lookAt(wx(7000), 1.5, wz(8755));   // outside the entry door
     $('#walkOverlay').style.display = 'flex';
     syncHint3d();
   } else {
@@ -3041,7 +3133,7 @@ function shot(){
 
 function relang(){ syncWalkTexts(); if (inited) buildLabels(); }
 
-window.View3D = {enter, exit, relang, sync:() => sync(), shot, groundAt, flyToRoom:id => active && !anim && flyToRoom(id), walking:() => active && opt.mode === 'walk'};
+window.View3D = {assetsReady:()=>{if(active)sync(true)},enter, exit, relang, sync:() => sync(), shot, groundAt, flyToRoom:id => active && !anim && flyToRoom(id), walking:() => active && opt.mode === 'walk'};
 
 /* Desktop app menu shortcuts (Ctrl+N/O/S/E) dispatched by the Electron main process */
 if (DSK && DSK.onMenu) DSK.onMenu(id => {
@@ -3051,5 +3143,5 @@ if (DSK && DSK.onMenu) DSK.onMenu(id => {
   else if (id === 'new') $('#reset').click();
 });
 </script>
-</body>
+<script type="module" src="./studio.js"></script></body>
 </html>
