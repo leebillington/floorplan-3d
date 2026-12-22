@@ -185,12 +185,16 @@ const selectField=(id,label,opts)=>`<label>${label}<select id="st${id}">${opts}<
 const pair=(a,b)=>`<div class="stPair">${a+b}</div>`;
 const val=id=>$('#st'+id)?.value;
 const mm=id=>Math.round(+val(id)*+(val('Units')||1));
-const units=()=>selectField('Units','Units',option(1,'mm')+option(25.4,'inches')+option(1000,'meters'));
+const units=()=>selectField('Units','Display units',option(1,'mm')+option(25.4,'inches')+option(304.8,'feet')+option(1000,'meters'));
 const selected=()=>ui.sel?.kind==='furn'&&getF(ui.sel.id);
 const target=()=>ROOMS.find(r=>r.id===val('Room'))||ROOMS[0];
 const dims=()=>{
   const a=pending,w=mm('Width');
-  if(a.source)return {w,d:Math.max(1,Math.round(w*a.size.z/a.size.x)),h:Math.max(1,Math.round(w*a.size.y/a.size.x))};
+  if(a.source){
+    const factor=+val('Width')*+val('Units')/a.size[val('Basis')];
+    const v=axis=>+(a.size[axis]*factor).toFixed(3);
+    return {w:v('x'),d:v('z'),h:v('y')};
+  }
   const [p,q]=points.length===2?points:[{x:0,y:0},{x:a.w,y:a.h}];
   const dx=Math.abs(p.x-q.x),dy=Math.abs(p.y-q.y),k=w/dx;
   return {w,d:Math.round(k*dy),h:Math.round(w*a.h/a.w),k,x:(p.x+q.x)/2,y:(p.y+q.y)/2};
@@ -200,19 +204,70 @@ function sizeChanged(){
   if(t==='json'||t==='paint')return;
   const {w,d,h,k}=dims(), ref=t==='room'||t==='ref';
   let warning='';
-  if(!(w>=10&&w<=30000))warning='Enter a width between 10 mm and 30 m.';
+  if(pending.source&&![w,d,h].every(n=>n>0&&n<=100000))warning='Check file units or enter one known length. Each dimension must be under 100 m.';
+  else if(!pending.source&&!(w>=10&&w<=30000))warning='Enter a width between 10 mm and 30 m.';
   else if(ref&&points.length===1)warning='Select the opposite corner.';
   else if(ref&&(!Number.isFinite(k)||d<50||d>30000))warning='Choose two opposite corners with a measurable width and depth.';
-  else if(t==='scene'&&(w>14000||d>14000))warning='Reduce the model footprint to 14 m per side or less.';
+
   else if(t==='room'&&(w<600||d<600||w>15000||d>15000))warning='Room sides must be between 600 mm and 15 m.';
-  else if((pending.source||t==='art')&&(!(h<=30000)||pending.source&&d>30000))warning='Check the up axis and model scale.';
+  else if(t==='art'&&!(h<=30000))warning='Check the up axis and model scale.';
   else if(t==='art'&&!(mm('Lift')>=0&&mm('Lift')<30000))warning='Enter a valid height above the floor.';
   ok.disabled=!!warning;
-  const info=pending.source?`${w} × ${d} × ${h} mm · W × D × H`:ref?`${w} × ${d} mm · ${points.length?'Selected area':'Full image'}`:t==='art'?`${w} × ${h} mm · W × H`:`Repeats every ${w} mm`;
+  const info=pending.source?`${[w,d,h].map(n=>+(n/+val('Units')).toFixed(3)).join(' × ')} ${$('#stUnits').selectedOptions[0].text} · W × D × H`:ref?`${w} × ${d} mm · ${points.length?'Selected area':'Full image'}`:t==='art'?`${w} × ${h} mm · W × H`:`Repeats every ${w} mm`;
   $('#stMeasure').textContent=warning||info;
   $('#stMeasure').style.color=warning?'#a24326':'#215955';
   if(ref)$('#stCaption').textContent=points.length===1?'Now choose the opposite corner':points.length===2?'Click to start the selection again':'Mark two opposite corners or use the full image';
 }
+
+function sceneBox(f){
+  const rad=f.rot*Math.PI/180,c=Math.abs(Math.cos(rad)),s=Math.abs(Math.sin(rad));
+  return {w:Math.max(2400,Math.ceil(f.w*c+f.d*s)+1000),d:Math.max(2400,Math.ceil(f.w*s+f.d*c)+1000),open:true};
+}
+function scaleModel(f){
+  if(!f)return;
+  const a=cache.get(f.asset);
+  if(!a?.source)return toast('Model is still loading. Try again in a moment.');
+  if(window.View3D?.walking())window.View3D.stopWalk();
+  if(!openStudio())return;
+  review({...a,adjust:f});
+  $('#studioTitle').textContent='Scale model';
+}
+function modelFields(a,t,old,room,name,measure){
+  const adjusting=t==='scale', existing=adjusting?a.adjust:t==='replace'?old:null;
+  const axis=selectField('Axis','Up axis',option('y','Y up')+option('z','Z up')+option('flip','Y down'));
+  const rot=selectField('Rot','Rotation', [0,90,180,270].map(n=>option(n,n+'°')).join(''));
+  const basis=selectField('Basis','Known dimension',option('x','Width')+option('z','Depth')+option('y','Height'));
+  const sourceUnits=selectField('Source','File units',option(1000,'Meters')+option(10,'Centimeters')+option(1,'Millimeters')+option(25.4,'Inches')+option(304.8,'Feet'));
+  fields.innerHTML=(adjusting?'':name)+pair(axis,adjusting?sourceUnits:rot)+(adjusting?'':sourceUnits)+
+    '<div id="stNative" style="font-size:12px;margin:6px 0;color:#575a52"></div>'+
+    pair(basis,units())+input('Width','Actual length',1)+
+    '<button type="button" id="stEight" style="margin-top:8px;padding:6px 9px;font-size:12px">Use 96″ model height</button>'+measure+
+    (t==='add'?room:'');
+  $('#stAxis').value=adjusting?existing.axis||'y':a.record.ext==='stl'?'z':'y';
+  $('#stSource').value=a.record.ext==='stl'?'1':'1000';
+  $('#stUnits').value=imperial?'25.4':'1';
+  const showNative=()=>{
+    const v=a.size;
+    $('#stNative').textContent='Source W × D × H · '+[v.x,v.z,v.y].map(n=>+n.toPrecision(6)).join(' × ')+' '+$('#stSource').selectedOptions[0].text.toLowerCase();
+  };
+  const readNative=()=>{
+    showNative();$('#stWidth').value=+(a.size[val('Basis')]*+val('Source')/+val('Units')).toFixed(5);
+    sizeChanged();
+  };
+  previewModel();showNative();
+  if(existing)$('#stWidth').value=+(existing.w/+val('Units')).toFixed(5);
+  else readNative();
+  $('#stSource').onchange=readNative;
+  $('#stBasis').onchange=readNative;
+  $('#stAxis').onchange=()=>{previewModel();readNative()};
+  if($('#stRot'))$('#stRot').onchange=()=>previewModel();
+  $('#stEight').onclick=()=>{
+    $('#stBasis').value='y';
+    $('#stUnits').value='25.4';$('#stUnits').onchange();
+    $('#stWidth').value=96;sizeChanged();
+  };
+}
+
 function configure(){
   const a=pending,t=mode.value, old=selected();
   ok.disabled=false;status.textContent='';points=[];
@@ -226,17 +281,12 @@ function configure(){
     stopPreview();const p=document.createElement('strong');p.textContent=`${a.project.furniture.length} item${a.project.furniture.length===1?'':'s'} · ${refs(a.project).length} files`;box.append(p);
     title('Saved project');fields.replaceChildren();info='Opens this layout in place of the current one. Undo restores the previous project.';ok.textContent='Open project';
   }else if(a.source){
-    fields.innerHTML=name+pair(selectField('Axis','Up axis',option('y','Y up')+option('z','Z up')+option('flip','Y down')),selectField('Rot','Rotation', [0,90,180,270].map(n=>option(n,n+'°')).join('')))+width(1000)+measure+(t==='replace'||t==='scene'?'':room);
-    $('#stAxis').value=a.record.ext==='stl'?'z':'y';
-    previewModel();
-    const estimated=Math.round(a.size.x*(a.record.ext==='stl'?1:1000));
-    $('#stWidth').value=t==='replace'?old.w:estimated>=10&&estimated<=30000?estimated:1000;
-    $('#stRot').onchange=()=>{previewModel();};
-    $('#stAxis').onchange=()=>{previewModel();sizeChanged()};
+    modelFields(a,t,old,room,name,measure);
     title('Drag to orbit · Scroll to zoom');
     info=t==='replace'?`Replaces ${old.name} at its current position. Rotation is relative to the original.`:a.record.ext==='glb'?'Embedded materials retained. Confirm the width before placing.':'Confirm the width and up axis. Single-file geometry only. Use GLB for textures.';
     if(t==='scene')info='Creates an empty floor around this model and replaces your current layout. Undo restores it. The mesh stays a single object.';
-    ok.textContent=t==='scene'?'Start new scene':t==='replace'?'Replace item':'Place model';
+    if(t==='scale')info='Scales all axes together. Use 96″ only when the full model height matches the wall height. Undo restores the original.';
+    ok.textContent=t==='scale'?'Apply scale':t==='scene'?'Start new scene':t==='replace'?'Replace item':'Place model';
   }else{
     title('Image preview');
     if(t==='paint'){
@@ -262,12 +312,13 @@ function configure(){
   }
   if($('#stRoom')&&ui.sel?.kind==='room'&&!drop&&[...$('#stRoom').options].some(o=>o.value===ui.sel.id))$('#stRoom').value=ui.sel.id;
   if($('#stUnits')){
-    let factor=1;
+    let factor=+val('Units');
     $('#stUnits').onchange=()=>{
       const next=+val('Units');
       for(const id of ['Width','Lift'])if($('#st'+id))$('#st'+id).value=+(+val(id)*factor/next).toFixed(5);
       factor=next;sizeChanged();
     };
+    if(!a.source&&imperial){$('#stUnits').value='25.4';$('#stUnits').onchange()}
   }
   $('#stInfo').textContent=info;fields.oninput=sizeChanged;sizeChanged();
 }
@@ -285,8 +336,8 @@ function review(a){
   $('#studioTitle').textContent=a.project?'Open a project':a.source?'Place a 3D model':'Use an image';
   $('#stFile').textContent=a.record.file.name;
   $('#stMeta').textContent=a.record.ext.toUpperCase()+' · '+(a.source?a.tris.toLocaleString()+' triangles':a.project?'Project':a.w+' × '+a.h+' px')+' · '+(a.record.file.size/1048576).toFixed(2)+' MB';
-  mode.innerHTML=a.project?option('json','Open saved plan'):a.source?option('add','New object')+option('scene','Start a scene with this model')+(selected()?option('replace','Replace selected item'):''):option('ref','2D plan overlay')+option('room','New room from plan')+option('art','Framed photo')+option('surface','3D floor finish')+option('paint','Sample wall paint');
-  if(a.source&&selected()&&!drop)mode.value='replace';
+  mode.innerHTML=a.adjust?option('scale','Resize existing model'):a.project?option('json','Open saved plan'):a.source?option('add','New object')+option('scene','Start a scene with this model')+(selected()?option('replace','Replace selected item'):''):option('ref','2D plan overlay')+option('room','New room from plan')+option('art','Framed photo')+option('surface','3D floor finish')+option('paint','Sample wall paint');
+  if(!a.adjust&&a.source&&selected()&&!drop)mode.value='replace';
   configure();
 }
 async function readFile(file){
@@ -310,7 +361,7 @@ function validate(s){
   for(const f of s.furniture){
     if(!validKey(f.id)||!validKey(f.type)||![f.cx,f.cy,f.w,f.d,f.rot].every(numeric)||!/^#[\da-f]{3,8}$/i.test(f.color)||typeof f.name!=='string'||(f.asset&&(!numeric(f.height)||!numeric(f.lift||0))))fail('Invalid furniture in this plan.');
   }
-  if(s.roomBox&&![s.roomBox.w,s.roomBox.d].every(n=>numeric(n)&&n>=600&&n<=15000))fail('Invalid room size.');
+  if(s.roomBox&&![s.roomBox.w,s.roomBox.d].every(n=>numeric(n)&&n>=600&&n<=(s.roomBox.open?145000:15000)))fail('Invalid room size.');
   for(const [id,r] of Object.entries(s.rooms||{}))if(!validKey(id)||id==='__proto__'||!Object.hasOwn(MATS,r.mat)||typeof r.name!=='string'||(r.surface&&!(numeric(r.repeat)&&r.repeat>0)))fail('Invalid room finish.');
   if(s.roomBox&&!s.rooms?.studio)fail('Missing custom room.');
   if(s.reference&&(!validKey(s.reference.key)||!['x','y','w','h','opacity'].every(k=>numeric(s.reference[k]))))fail('Invalid plan overlay.');
@@ -364,7 +415,15 @@ async function apply(){
   status.textContent='Saving locally…';
   try{
     const a=pending,t=mode.value;
-    if(t==='paint'){
+    if(t==='scale'){
+      const f=a.adjust,{w,d,h}=dims();
+      mutate(()=>{
+        Object.assign(f,{w,d,height:h,axis:val('Axis')});
+        if(state.roomBox?.open && f===mainModel())state.roomBox=sceneBox(f);
+      });
+      delete a.adjust;
+      if(is3D())window.View3D.frame();else fitView();
+    }else if(t==='paint'){
       mutate(()=>state.wallColor=val('Paint'));
     }else if(t==='json'){
       const s=a.project;await restore(s,true);
@@ -394,7 +453,7 @@ async function apply(){
           Object.assign(f,{asset:id,height:h,lift:t==='art'?mm('Lift'):replace?old.lift||0:0,axis:val('Axis')||'y'});
           if(t==='scene'){
             const angle=f.rot*Math.PI/180,cs=Math.abs(Math.cos(angle)),sn=Math.abs(Math.sin(angle));
-            state={rooms:{studio:{name:'Model studio',mat:'tile600'}},roomBox:{w:Math.max(2400,Math.round(w*cs+d*sn)+1000),d:Math.max(2400,Math.round(w*sn+d*cs)+1000),open:true},furniture:[f],measures:[],demolished:[]};
+            state={rooms:{studio:{name:'Model studio',mat:'tile600'}},roomBox:sceneBox(f),furniture:[f],measures:[],demolished:[]};
           }else if(replace){f.id=old.id;state.furniture[state.furniture.indexOf(old)]=f}
           else {pushOut(f);state.furniture.push(f)}
           ui.sel={kind:'furn',id:f.id};ui.layers.furn=true;
@@ -404,6 +463,7 @@ async function apply(){
     }
     dialog.close();closeDrawers();
     if(t==='room'||t==='ref'||t==='json'){if(is3D())await setView('2d');fitView()}
+    else if(t==='scale'){} 
     else if(t==='scene'){
       if(is3D())await setView('2d');
       fitView();await setView('3d');
@@ -449,7 +509,7 @@ $('#stAlign').onclick=()=>{
   if(a&&openStudio()){editRef=true;a.savedKey=state.reference.key;review(a)}
 };
 $('#exportJson').onclick=exportPlan;
-window.importStudio={instance,floor,overlay,openStudio,readFile};
+window.importStudio={scaleModel,instance,floor,overlay,openStudio,readFile};
 if(refs(state).length)restore(state).then(()=>{overlay();window.View3D?.assetsReady()}).catch(e=>toast(e.message));
 
 

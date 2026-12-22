@@ -298,6 +298,8 @@ main.drawer-panel #fab{opacity:0;visibility:hidden}
     </div>
     <div class="brand"><b>Floor Plan 3D</b><span id="subtitle">Original plan 1:60 · Units: mm</span></div>
     <button id="stOpen" title="Import a 3D model, photo or project">＋ Import</button>
+    <button class="btn chip" style="border:1px solid var(--line);background:white" id="displayUnits">Metric</button>
+    <button class="btn primary" id="modelScale" hidden>Scale model</button>
     <div class="grp seg" id="viewSeg" title="Switch 2D / 3D (T)">
       <span class="pill"></span>
       <button class="btn" data-view="2d">2D Plan</button>
@@ -320,7 +322,7 @@ main.drawer-panel #fab{opacity:0;visibility:hidden}
       <button class="btn" data-mode="walk">Walk</button>
     </div>
     <div class="grp only3d">
-      <button class="btn" id="vIso">Iso</button>
+      <button class="btn" id="pickWalk">Pick start</button><button class="btn" id="vIso">Iso</button>
       <button class="btn" id="vBed" title="Interior camera in the sample master bedroom">Bedroom</button>
       <button class="btn on" id="vDetail" hidden aria-pressed="true" title="Contact shadows, reflected color and lamp shadows">Detail</button>
       <button class="btn" id="vTop">Top</button>
@@ -393,6 +395,8 @@ main.drawer-panel #fab{opacity:0;visibility:hidden}
         <p id="wo3"></p></div></div>
       <div id="cross"></div>
       <div id="joy"><i></i></div>
+      <div id="startHint" hidden style="position:absolute;top:14px;left:50%;transform:translateX(-50%);padding:10px 15px;background:#183e39;color:white;border-radius:10px;pointer-events:none;z-index:5">Click a visible floor to start walking · Esc cancels</div>
+      <div id="walkHeight" hidden style="position:absolute;right:16px;bottom:80px;z-index:5;background:white;border-radius:8px"><button class="btn" id="downEye" aria-label="Lower camera">−</button> Eye level <button class="btn" id="upEye" aria-label="Raise camera">+</button></div>
       <button class="btn primary" id="walkExit">Exit walk</button>
       <div id="hint3d"></div>
     </div>
@@ -639,6 +643,28 @@ const area = poly => Math.abs(poly.reduce((a,p,i) => { const q = poly[(i+1)%poly
 const perim = poly => poly.reduce((a,p,i) => { const q = poly[(i+1)%poly.length]; return a + Math.hypot(q[0]-p[0], q[1]-p[1]); }, 0) / 1000;
 const bbox = poly => { const xs = poly.map(p=>p[0]), ys = poly.map(p=>p[1]); return [Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)]; };
 function aabb(f){ const a = f.rot*Math.PI/180, c = Math.abs(Math.cos(a)), s = Math.abs(Math.sin(a)); return {hw:f.w/2*c + f.d/2*s, hh:f.w/2*s + f.d/2*c}; }
+
+let imperial=false;try{imperial=localStorage.getItem('fp-display')==='in'}catch{}
+const dispUnit=()=>imperial?'in':'mm';
+const dispValue=v=>+(v/(imperial?25.4:1)).toFixed(imperial?3:1);
+function lengthText(mm){
+  if(!imperial)return Math.round(mm)+' mm';
+  const n=Math.round(Math.abs(mm)*8/25.4), ft=Math.floor(n/96), inches=(n%96)/8;
+  return (mm<0?'−':'')+(ft?ft+'′ ':'')+(inches||!ft?inches+'″':'');
+}
+const sqText=(area,d=2)=>imperial?(area*10.763910417).toFixed(d)+' ft²':area.toFixed(d)+' m²';
+const mainModel=()=>state.furniture.find(f=>f.type==='model'&&f.asset);
+function refreshUnits(){
+  $('#displayUnits').textContent=imperial?'ft / in':'Metric';
+  $('#displayUnits').title=imperial?'Switch to metric':'Switch to feet and inches';
+}
+$('#displayUnits').onclick=()=>{
+  imperial=!imperial;
+  try{localStorage.setItem('fp-display',dispUnit())}catch{}
+  refreshUnits();renderDims();buildLib();renderAll();applyView();window.View3D?.relang();
+};
+refreshUnits();
+
 const fmt = (n, d=2) => n.toFixed(d);
 const norm = a => ((Math.round(a) % 360) + 360) % 360;
 function snapRects(){ return WALLS.filter((w,i) => !state.demolished.includes('w'+i)).concat(WINS); }
@@ -844,13 +870,13 @@ function renderLabels(){
   g.innerHTML = ROOMS.filter(r => r.at).map(r => {
     const [x,y] = r.at, halo = 'stroke="#fbf9f4" stroke-width="45" paint-order="stroke" stroke-linejoin="round"';
     return `<text x="${x}" y="${y}" font-size="250" font-weight="600" text-anchor="middle" fill="#2b2824" ${halo}>${esc(state.rooms[r.id].name)}</text>
-      <text x="${x}" y="${y+260}" font-size="175" text-anchor="middle" fill="#7d7366" ${halo}>${fmt(area(r.poly))} m²</text>`;
+      <text x="${x}" y="${y+260}" font-size="175" text-anchor="middle" fill="#7d7366" ${halo}>${sqText(area(r.poly))}</text>`;
   }).join('');
 }
 
 function renderDims(){
   const DC = '#7d7160', LS = `stroke="${DC}" stroke-width="1" vector-effect="non-scaling-stroke"`, TK = `stroke="${DC}" stroke-width="2" vector-effect="non-scaling-stroke"`;
-  const txt = (x,y,v,rot) => `<text x="${x}" y="${y}" font-size="${v<400?140:200}" text-anchor="middle" fill="${DC}" ${rot?`transform="rotate(-90 ${x} ${y})"`:''}>${v}</text>`;
+  const txt = (x,y,v,rot) => `<text x="${x}" y="${y}" font-size="${v<400?140:200}" text-anchor="middle" fill="${DC}" ${rot?`transform="rotate(-90 ${x} ${y})"`:''}>${imperial?lengthText(v):v}</text>`;
   const chain = (horiz, at, start, segs) => {
     const pts = [start]; segs.forEach(v => pts.push(pts[pts.length-1]+v));
     let s = horiz ? `<line x1="${pts[0]}" y1="${at}" x2="${pts.at(-1)}" y2="${at}" ${LS}/>` : `<line x1="${at}" y1="${pts[0]}" x2="${at}" y2="${pts.at(-1)}" ${LS}/>`;
@@ -884,7 +910,7 @@ function renderMeasure(){
     return `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" ${S}/>
       <line x1="${a.x-nx}" y1="${a.y-ny}" x2="${a.x+nx}" y2="${a.y+ny}" ${S}/><line x1="${b.x-nx}" y1="${b.y-ny}" x2="${b.x+nx}" y2="${b.y+ny}" ${S}/>
       <text x="${mx}" y="${my-5*k}" font-size="${fs}" text-anchor="middle" fill="${col}" font-weight="600" transform="rotate(${ang} ${mx} ${my})"
-        stroke="#fff" stroke-width="${3.5*k}" paint-order="stroke">${Math.round(L)} mm</text>`;
+        stroke="#fff" stroke-width="${3.5*k}" paint-order="stroke">${lengthText(L)}</text>`;
   };
   let s = state.measures.map(m => one(m.a,m.b)).join('');
   if (ui.mA && ui.mCur) s += one(ui.mA, ui.mCur, true);
@@ -926,7 +952,8 @@ function renderAll(){
 
 function updateHeader(){
   const tot = ROOMS.filter(r => r.counted !== false).reduce((a,r) => a + area(r.poly), 0);
-  $('#subtitle').textContent = `Net floor area ≈ ${fmt(tot)} m² · Units: mm · Original scale 1:60`;
+  const model=state.roomBox?.open&&mainModel();
+  $('#subtitle').textContent=model?'Model W × D × H · '+[model.w,model.d,model.height].map(lengthText).join(' × '):'Net floor area ≈ '+sqText(tot)+' · '+dispUnit();
   $('#undo').disabled = !undoStack.length; $('#redo').disabled = !redoStack.length;
   $('#undo').style.opacity = undoStack.length ? 1 : .4; $('#redo').style.opacity = redoStack.length ? 1 : .4;
 }
@@ -936,6 +963,9 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':
 
 function renderPanel(){
   renderFab();
+  const model=ui.sel?.kind==='furn'&&getF(ui.sel.id)?.type==='model'?getF(ui.sel.id):state.roomBox?.open?mainModel():null;
+  $('#modelScale').hidden=!model;
+  $('#modelScale').onclick=()=>window.importStudio?.scaleModel(model);
   const p = $('#panel');
   if (ui.sel?.kind === 'furn'){ const f = getF(ui.sel.id); if (f){ p.innerHTML = furnPanel(f); bindFurnPanel(f); return; } }
   if (ui.sel?.kind === 'room'&&!ROOMS.some(r=>r.id===ui.sel.id))ui.sel=null;
@@ -947,27 +977,27 @@ function overviewPanel(){
   const rows = ROOMS.map(r => {
     const st = state.rooms[r.id];
     return `<tr class="click" data-room="${r.id}"><td><span class="sw" style="background:${MATS[st.mat].sw}"></span>${esc(st.name)}${r.counted===false?' <span class="muted">*</span>':''}</td>
-      <td class="r">${fmt(area(r.poly))} m²</td></tr>`;
+      <td class="r">${sqText(area(r.poly))}</td></tr>`;
   }).join('');
   const tot = ROOMS.filter(r => r.counted !== false).reduce((a,r) => a + area(r.poly), 0);
   const byMat = {};
   ROOMS.forEach(r => { const m = state.rooms[r.id].mat; byMat[m] = (byMat[m]||0) + area(r.poly); });
   let cost = 0;
   const matRows = Object.entries(byMat).map(([m,a]) => { const c = a*MATS[m].price*1.05; cost += c;
-    return `<tr><td><span class="sw" style="background:${MATS[m].sw}"></span>${MATS[m].name}</td><td class="r">${fmt(a,1)} m²</td><td class="r">${Math.round(c).toLocaleString()}</td></tr>`; }).join('');
+    return `<tr><td><span class="sw" style="background:${MATS[m].sw}"></span>${MATS[m].name}</td><td class="r">${sqText(a,1)}</td><td class="r">${Math.round(c).toLocaleString()}</td></tr>`; }).join('');
   const dem = state.demolished.map(id => WALLS[+id.slice(1)]);
   const demLen = dem.reduce((a,w) => a + Math.max(w[2]-w[0], w[3]-w[1]), 0) / 1000;
   return `
   <section><h3>Room Areas <small>Click to view / change flooring</small></h3>
     <table>${rows}</table>
-    <div class="total"><span>Net floor area</span><b>${fmt(tot)} m²</b></div>
+    <div class="total"><span>Net floor area</span><b>${sqText(tot)}</b></div>
     <div class="muted" style="font-size:11px;margin-top:4px">* Bay windows are excluded; areas use net inner wall dimensions</div></section>
   <section><h3>Flooring Estimate <small>incl. 5% waste</small></h3>
     <table>${matRows}</table>
     <div class="total"><span>Flooring total</span><b>${Math.round(cost).toLocaleString()}</b></div></section>
   <section><h3>Plan Stats</h3>
     <div class="stats"><div><small>Furniture</small><span class="big">${state.furniture.length}</span></div>
-      <div><small>Walls removed</small><span class="big">${fmt(demLen,1)}</span> m</div></div>
+      <div><small>Walls removed</small><span class="big">${lengthText(demLen*1000)}</span></div></div>
     <div class="actions"><button class="btn" id="clearMeasure">Clear measures (${state.measures.length})</button>
       <button class="btn danger" id="clearFurn">Clear layout</button></div></section>
   ${COARSE ? `<section><h3>Touch Controls</h3><div class="kbd">
@@ -1049,16 +1079,16 @@ function roomPanel(r){
   return `<section><h3>Room</h3>
     <div class="form"><label class="full">Name<input id="rName" value="${esc(st.name)}"></label></div>
     <div class="stats" style="margin-top:10px">
-      <div><small>Floor area</small><span class="big">${fmt(a)}</span> m²</div>
-      <div><small>Perimeter</small><span class="big">${fmt(perim(r.poly),1)}</span> m</div>
-      <div><small>Width</small><span class="big">${x1-x0}</span> mm</div>
-      <div><small>Depth</small><span class="big">${y1-y0}</span> mm</div></div>
-    <div class="muted">${`Wall area (2.8m ceiling, openings not deducted) ≈ ${fmt(perim(r.poly)*2.8,1)} m²`}</div></section>
+      <div><small>Floor area</small><span class="big">${sqText(a)}</span></div>
+      <div><small>Perimeter</small><span class="big">${lengthText(perim(r.poly)*1000)}</span></div>
+      <div><small>Width</small><span class="big">${lengthText(x1-x0)}</span></div>
+      <div><small>Depth</small><span class="big">${lengthText(y1-y0)}</span></div></div>
+    <div class="muted">${`Wall area (${lengthText(2800)} ceiling, openings not deducted) ≈ ${sqText(perim(r.poly)*2.8,1)}`}</div></section>
   <section><h3>Wall color <small>All rooms · 3D</small></h3><div class="actions"><input type="color" aria-label="Wall color" id="wallPaint" value="${esc(state.wallColor||'#f4f1eb')}"><button class="btn" id="paintReset">Restore plaster</button></div></section>
   <section><h3>Flooring</h3>${st.surface?'<p>Custom finish in 3D. Select a material below to restore standard flooring.</p>':''}<div class="mats">${mats}</div>
     <div class="total"><span>Estimated cost</span><b>¥${Math.round(a*MATS[st.mat].price*1.05).toLocaleString()}</b></div></section>
   <section><h3>Furniture in room <small>${`${inside.length} items`}</small></h3>
-    <table>${inside.map(f => `<tr class="click" data-fid="${f.id}"><td>${esc(f.name)}</td><td class="r muted">${f.w}×${f.d}</td></tr>`).join('') || `<tr><td class="muted">None</td></tr>`}</table>
+    <table>${inside.map(f => `<tr class="click" data-fid="${f.id}"><td>${esc(f.name)}</td><td class="r muted">${dispValue(f.w)}×${dispValue(f.d)} ${dispUnit()}</td></tr>`).join('') || `<tr><td class="muted">None</td></tr>`}</table>
     <div class="actions"><button class="btn" id="back">← Back to overview</button></div></section>`;
 }
 function bindRoomPanel(){
@@ -1075,14 +1105,14 @@ function furnPanel(f){
   return `<section><h3>Furniture</h3>
     <div class="form">
       <label class="full">Name<input id="fName" value="${esc(f.name)}"></label>
-      <label>Width (mm)<input type="number" id="fW" value="${f.w}" min="50" step="10"></label>
-      <label>Depth (mm)<input type="number" id="fD" value="${f.d}" min="50" step="10"></label>
-      <label>Center X (mm)<input type="number" id="fX" value="${Math.round(f.cx)}" step="10"></label>
-      <label>Center Y (mm)<input type="number" id="fY" value="${Math.round(f.cy)}" step="10"></label>
+      <label>Width (${dispUnit()})<input type="number" id="fW" value="${dispValue(f.w)}" step="any"></label>
+      <label>Depth (${dispUnit()})<input type="number" id="fD" value="${dispValue(f.d)}" step="any"></label>
+      <label>Center X (${dispUnit()})<input type="number" id="fX" value="${dispValue(f.cx)}" step="any"></label>
+      <label>Center Y (${dispUnit()})<input type="number" id="fY" value="${dispValue(f.cy)}" step="any"></label>
       <label>Rotation (°)<input type="number" id="fR" value="${f.rot}" step="15"></label>
-      ${f.asset?`<label>Height (mm)<input type="number" id="fH" value="${f.height}" min="1"></label><label>Above floor (mm)<input type="number" id="fLift" value="${f.lift||0}" min="0"></label>`:`<label>Color<input type="color" id="fC" value="${f.color}"></label>`}
+      ${f.asset?`<label>Height (${dispUnit()})<input type="number" id="fH" value="${dispValue(f.height)}" step="any"></label><label>Above floor (${dispUnit()})<input type="number" id="fLift" value="${dispValue(f.lift||0)}" step="any"></label>`:`<label>Color<input type="color" id="fC" value="${f.color}"></label>`}
     </div>
-    <div class="muted" style="margin-top:8px">Footprint ${fmt(f.w*f.d/1e6)} m²</div>
+    <div class="muted" style="margin-top:8px">Footprint ${sqText(f.w*f.d/1e6)}</div>
     <div class="actions">
       <button class="btn" id="aRot">Rotate 90°</button><button class="btn" id="aDup">Duplicate</button>
       <button class="btn" id="aTop">Bring to front</button><button class="btn" id="aBot">Send to back</button>
@@ -1092,7 +1122,7 @@ function furnPanel(f){
 }
 function bindFurnPanel(f){
   const upd = (fn) => mutate(() => { const g = getF(f.id); if (g) fn(g); });
-  const num = (id, fn) => $(id).onchange = e => { const v = parseFloat(e.target.value); if (!isNaN(v)) upd(g => fn(g, v)); };
+  const num = (id, fn) => $(id).onchange = e => { const v = parseFloat(e.target.value)*(imperial&&id!=='#fR'?25.4:1); if (!isNaN(v)) upd(g => fn(g, v)); };
   $('#fName').onchange = e => upd(g => g.name = e.target.value.trim() || g.name);
   num('#fW', (g,v) => g.w = Math.max(50, Math.round(v)));
   num('#fD', (g,v) => g.d = Math.max(50, Math.round(v)));
@@ -1135,7 +1165,7 @@ function addItem(it, x, y){
   pushOut(f);
   ui.sel = {kind:'furn', id:f.id};
   mutate(() => type==='rug' ? state.furniture.unshift(f) : state.furniture.push(f));
-  toast(`Added "${name}" ${w}×${d}`);
+  toast(`Added "${name}" ${dispValue(w)}×${dispValue(d)} ${dispUnit()}`);
 }
 function toggleWall(id){
   const w = WALLS[+id.slice(1)];
@@ -1169,11 +1199,12 @@ function applyView(){
   $('#ratio').textContent = '1:' + Math.round(ratio);
   const nice = [100,200,500,1000,2000,5000].find(v => v*view.s >= 60) || 5000;
   $('#sbBar').style.width = nice*view.s + 'px';
-  $('#sbText').textContent = nice >= 1000 ? `${nice/1000} m` : `${nice} mm`;
+  $('#sbText').textContent = imperial?lengthText(nice):nice >= 1000 ? `${nice/1000} m` : `${nice} mm`;
   renderSel(); renderMeasure();
 }
 function fitView(){
   const W = svg.clientWidth, H = svg.clientHeight;
+  if(!W||!H)return;
   view.s = Math.min(W/BOUNDS.w, H/BOUNDS.h);
   view.x0 = BOUNDS.x - (W/view.s - BOUNDS.w)/2; view.y0 = BOUNDS.y - (H/view.s - BOUNDS.h)/2;
   applyView();
@@ -1287,10 +1318,10 @@ svg.addEventListener('pointermove', e => {
     return;
   }
   const p = toMM(e);
-  $('#cx').textContent = Math.round(p.x) + ' mm'; $('#cy').textContent = Math.round(p.y) + ' mm';
+  $('#cx').textContent = lengthText(p.x); $('#cy').textContent = lengthText(p.y);
   if (!drag){
     const room = e.target.closest && e.target.closest('[data-room]');
-    $('#hover').innerHTML = room ? `<b>${esc(state.rooms[room.dataset.room].name)}</b> ${fmt(area(ROOMS.find(r=>r.id===room.dataset.room).poly))} m²` : '';
+    $('#hover').innerHTML = room ? `<b>${esc(state.rooms[room.dataset.room].name)}</b> ${sqText(area(ROOMS.find(r=>r.id===room.dataset.room).poly))}` : '';
     if (ui.tool === 'measure' && ui.mA){ ui.mCur = snapPoint(p, e.shiftKey); renderMeasure(); }
     return;
   }
@@ -1375,8 +1406,8 @@ function buildLib(){
   $('#lib').innerHTML = LIB.map((c,ci) => `<h4>${c.cat}</h4><div class="lib-grid">${c.items.map((it,ii) => {
     const [t,n,w,d,col] = it, pad = Math.max(w,d)*.08;
     return `<div class="item" data-key="${ci}:${ii}" title="Click to add, or drag onto the plan">
-      <svg viewBox="${-w/2-pad} ${-d/2-pad} ${w+2*pad} ${d+2*pad}">${furnSVG(t,w,d,col)}</svg><b>${esc(n)}</b><small>${w}×${d}</small></div>`;
-  }).join('')}</div>`).join('') + `<div class="hint">${`Furniture is drawn at real size (mm). ${COARSE ? 'Tap to place at the center, or hold and drag right onto the plan / 3D floor (swipe up/down to scroll).' : 'Click to add at the center, or drag onto the plan / 3D floor.'} Edit size and color in the right panel afterwards.`}</div>`;
+      <svg viewBox="${-w/2-pad} ${-d/2-pad} ${w+2*pad} ${d+2*pad}">${furnSVG(t,w,d,col)}</svg><b>${esc(n)}</b><small>${dispValue(w)}×${dispValue(d)} ${dispUnit()}</small></div>`;
+  }).join('')}</div>`).join('') + `<div class="hint">${`Furniture is drawn at real size (${dispUnit()}). ${COARSE ? 'Tap to place at the center, or hold and drag right onto the plan / 3D floor (swipe up/down to scroll).' : 'Click to add at the center, or drag onto the plan / 3D floor.'} Edit size and color in the right panel afterwards.`}</div>`;
   document.querySelectorAll('.item').forEach(el => el.addEventListener('pointerdown', e => {
     if (e.button) return;
     libDrag = {el, id:e.pointerId, sx:e.clientX, sy:e.clientY, it:itemOf(el), ghost:null};
@@ -1607,9 +1638,9 @@ function init(){
   host.appendChild(labelRenderer.domElement);
 
   scene = new THREE.Scene();
-  camera = new THREE.PerspectiveCamera(FOV, SW()/SH(), .05, 300);
+  camera = new THREE.PerspectiveCamera(FOV, SW()/SH(), .035, 750);
   orbit = new OrbitControls(camera, renderer.domElement);
-  orbit.enableDamping = true; orbit.maxPolarAngle = Math.PI*.495; orbit.minDistance = 1.5; orbit.maxDistance = 45;
+  orbit.enableDamping = true; orbit.maxPolarAngle = Math.PI*.495; orbit.minDistance = 1.5; orbit.maxDistance = 420;
   walkCtl = new PointerLockControls(camera, document.body);
   walkCtl.addEventListener('lock', () => { $('#walkOverlay').style.display = 'none'; $('#cross').style.display = 'block'; });
   walkCtl.addEventListener('unlock', () => { if (opt.mode === 'walk'){ $('#walkOverlay').style.display = 'flex'; $('#cross').style.display = 'none'; } });
@@ -1645,7 +1676,7 @@ function init(){
   // Listen on the parent in the capture phase to disable OrbitControls first, so the camera does not rotate too
   let fdrag = null;
   host.addEventListener('pointerdown', e => {
-    if (e.target !== cv || !e.isPrimary || anim || opt.mode !== 'orbit' || ui.sel?.kind !== 'furn') return;
+    if (choosing || e.target !== cv || !e.isPrimary || anim || opt.mode !== 'orbit' || ui.sel?.kind !== 'furn') return;
     const h = pick(e), f = h?.fid === ui.sel.id && getF(h.fid), g = f && groundAt(e.clientX, e.clientY);
     if (!g) return;
     fdrag = {id:f.id, pid:e.pointerId, sx:e.clientX, sy:e.clientY, ox:g.x - f.cx, oy:g.y - f.cy, before:snap(), moved:false};
@@ -1675,6 +1706,11 @@ function init(){
       return;
     }
     if (anim || opt.mode !== 'orbit' || !tap) return;
+    if(choosing){
+      const point=walkPoint(e);
+      if(point)setMode('walk',point);else toast('Click a visible floor surface.');
+      return;
+    }
     const h = pick(e);
     if (h?.door) h.door.open = !h.door.open;
     else if (h?.fid) window.select({kind:'furn', id:h.fid});
@@ -2675,12 +2711,12 @@ function buildLabels(){
   labelG.children.slice().forEach(o => { o.element.remove(); labelG.remove(o); });
   ROOMS.filter(r => r.at).forEach(r => {
     const el = document.createElement('div'); el.className = 'rlabel';
-    el.innerHTML = `${esc(state.rooms[r.id].name)}<small>${area(r.poly).toFixed(1)}m²</small>`;
+    el.innerHTML = `${esc(state.rooms[r.id].name)}<small>${sqText(area(r.poly),1)}</small>`;
     const o = new CSS2DObject(el); o.position.set(wx(r.at[0]), opt.cut + .15, wz(r.at[1])); o.visible = labelG.visible; labelG.add(o);
   });
   const counted = ROOMS.filter(r => r.counted !== false);
-  $('#roomList').innerHTML = counted.map(r => `<button data-room="${r.id}"><span>${esc(state.rooms[r.id].name)}</span><small>${area(r.poly).toFixed(2)} m²</small></button>`).join('')
-    + `<button data-room="__all"><span>Whole home</span><small>${counted.reduce((a, r) => a + area(r.poly), 0).toFixed(2)} m²</small></button>`;
+  $('#roomList').innerHTML = counted.map(r => `<button data-room="${r.id}"><span>${esc(state.rooms[r.id].name)}</span><small>${sqText(area(r.poly))}</small></button>`).join('')
+    + `<button data-room="__all"><span>Whole home</span><small>${sqText(counted.reduce((a,r)=>a+area(r.poly),0))}</small></button>`;
   document.querySelectorAll('#roomList button').forEach(b => b.onclick = () => {
     document.querySelectorAll('#roomList button').forEach(x => x.classList.toggle('on', x === b));
     if (opt.mode === 'walk') setMode('orbit');
@@ -2826,8 +2862,9 @@ async function enter(){
   stage.classList.remove('animating');
 }
 async function exit(){
+  queuedWalk=false;chooseStart(false);
   if(bedroomView) bedroomLens(false);
-  if (opt.mode === 'walk'){ walkCtl.unlock(); stopTouchWalk(); $('#hint3d').textContent = HINT_ORBIT; $('#walkOverlay').style.display = 'none'; $('#cross').style.display = 'none';
+  if (opt.mode === 'walk'){ stopTouchWalk(); $('#hint3d').textContent = HINT_ORBIT(); $('#walkOverlay').style.display = 'none'; $('#cross').style.display = 'none';
     const dir = new THREE.Vector3(); camera.getWorldDirection(dir); orbit.target.copy(camera.position).addScaledVector(dir, 3).setY(0); opt.mode = 'orbit'; syncModeBtns(); }
   fly = null; orbit.enabled = false; showLabels(false); stage.classList.add('animating');
   const A = curPose(), B = planPose();
@@ -2893,7 +2930,7 @@ function updateSel(){
 // Touch walk: virtual joystick bottom-left to move, drag on the canvas to look (iPads don't support pointer lock)
 const HINT_ORBIT = () => COARSE ? '1 finger orbits · 2 fingers zoom / pan · select furniture to drag it · tap doors to open'
   : 'Left-drag orbits · right-drag pans · scroll zooms · select furniture to drag it · click doors to open';
-const HINT_TOUCHWALK = () => 'Joystick moves · drag to look · tap doors to open';
+const HINT_TOUCHWALK = () => 'WASD, arrows or joystick to move · Drag to look · Q / R down / up · Esc exits';
 const HINT_WALK = () => 'WASD moves · mouse looks · Shift runs · E opens doors · Esc pauses';
 function syncHint3d(){ $('#hint3d').textContent = opt.mode === 'orbit' ? HINT_ORBIT() : touchWalk ? HINT_TOUCHWALK() : HINT_WALK(); }
 let touchWalk = false;
@@ -2910,6 +2947,7 @@ function startTouchWalk(){
 }
 function stopTouchWalk(){
   touchWalk = false; joy.x = joy.y = 0; joy.id = null; $('#joy i').style.transform = '';
+  $('#walkHeight').hidden=true;camera.fov=FOV;camera.updateProjectionMatrix();
   $('#joy').style.display = 'none'; $('#walkExit').style.display = 'none';
 }
 function bindJoystick(){
@@ -2925,27 +2963,74 @@ function bindJoystick(){
   const end = e => { if (e.pointerId !== joy.id) return; joy.id = null; joy.x = joy.y = 0; knob.style.transform = ''; };
   el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
 }
-function setMode(m){
-  if(bedroomView) bedroomLens(false);
-  if (anim) return;
-  opt.mode = m; syncModeBtns();
-  if (m === 'walk'){
-    window.select(null);
-    if (opt.cut < H){ opt.cut = H; syncCutBtns(); sync(); }
-    orbit.enabled = false; fly = null;
-    if(state.roomBox){ camera.position.set(0,1.6,state.roomBox.d/4000);camera.lookAt(0,1.5,0); }
-    else camera.position.set(wx(4200), 1.6, wz(8755)); camera.lookAt(wx(7000), 1.5, wz(8755));   // outside the entry door
-    $('#walkOverlay').style.display = 'flex';
-    syncHint3d();
-  } else {
-    walkCtl.unlock(); stopTouchWalk(); orbit.enabled = true;
-    $('#walkOverlay').style.display = 'none'; $('#cross').style.display = 'none';
-    syncHint3d();
-    orbit.target.set(0, 0, 0); flyTo(isoWhole());
-  }
-  showLabels(opt.labels && m === 'orbit');
 
+let choosing=false, priorCut=H,queuedWalk=false;
+function chooseStart(on){
+  choosing=on;$('#pickWalk').classList.toggle('on',on);
+  $('#pickWalk').textContent=on?'Cancel start':'Pick start';
+  $('#startHint').hidden=!on;
+  renderer.domElement.style.cursor=on?'crosshair':'';
 }
+function walkPoint(e){
+  const rect=renderer.domElement.getBoundingClientRect();
+  ptr.set((e.clientX-rect.left)/rect.width*2-1,1-(e.clientY-rect.top)/rect.height*2);
+  ray.setFromCamera(ptr,camera);
+  const hits=ray.intersectObjects([archFloor,...(opt.furn?[furnG]:[])],true);
+  for(const hit of hits){
+    if(!hit.face)continue;
+    const n=hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
+    if(Math.abs(n.y)>.7)return hit.point.clone();
+  }
+  return null;
+}
+function defaultStart(){
+  if(!state.roomBox)return new THREE.Vector3(wx(4200),0,wz(8755));
+  const model=state.roomBox.open&&mainModel();
+  if(!model)return new THREE.Vector3(0,0,state.roomBox.d/4000);
+  const root=furnG.children.find(o=>o.userData.fid===model.id);
+  const x=wx(model.cx),z=wz(model.cy);
+  if(!root||model.height<1400)return new THREE.Vector3(x,0,z+model.d/2000+1.5);
+  root.updateWorldMatrix(true,true);
+  const down=new THREE.Raycaster(new THREE.Vector3(),new THREE.Vector3(0,-1,0));
+  const h=M(model.height), min=M(model.lift||0);
+  for(const [u,v] of [[0,0],[0,.19],[-.18,0],[.18,0],[0,-.2],[-.2,.22],[.2,.22],[-.24,-.2],[.24,-.2]]){
+    down.ray.origin.set(x+M(model.w)*u,min+h+.2,z+M(model.d)*v);
+    const hits=down.intersectObject(root,true);
+    const hit=hits.find(p=>p.point.y<min+Math.min(.6,h*.22)&&p.face&&Math.abs(p.face.normal.clone().transformDirection(p.object.matrixWorld).y)>.8);
+    if(hit&&!hits.some(p=>p.point.y>hit.point.y+.16&&p.point.y<hit.point.y+1.79))return hit.point.clone();
+  }
+  return new THREE.Vector3(x,min,z);
+}
+function setMode(m,point=null){
+  if(anim){queuedWalk=m==='walk';return}
+  if(bedroomView) bedroomLens(false);
+  chooseStart(false);
+  const wasWalk=opt.mode==='walk';
+  opt.mode=m;syncModeBtns();
+  for(const k of Object.keys(keys))keys[k]=false;
+  if(m==='walk'){
+    window.select(null);closeDrawers();
+    if(!wasWalk)priorCut=opt.cut;
+    if(opt.cut<H){opt.cut=H;syncCutBtns();sync()}
+    orbit.enabled=false;fly=null;
+    const start=point||defaultStart();
+    camera.position.copy(start);camera.position.y+=1.6;
+    const goal=state.roomBox||point?new THREE.Vector3(0,camera.position.y-.18,0):new THREE.Vector3(wx(7000),1.5,wz(8755));
+    if(Math.hypot(start.x-goal.x,start.z-goal.z)<.65)goal.set(start.x,camera.position.y-.15,start.z-3);
+    camera.lookAt(goal);
+    camera.fov=72;camera.updateProjectionMatrix();
+    startTouchWalk();$('#cross').style.display='block';$('#walkHeight').hidden=false;
+    if(document.activeElement instanceof HTMLElement)document.activeElement.blur();
+  }else{
+    if(wasWalk&&priorCut!==opt.cut){opt.cut=priorCut;syncCutBtns();sync()}
+    stopTouchWalk();orbit.enabled=true;
+    $('#walkHeight').hidden=true;$('#cross').style.display='none';
+    camera.fov=FOV;camera.updateProjectionMatrix();
+    syncHint3d();orbit.target.set(0,0,0);flyTo(isoWhole());
+  }
+  showLabels(opt.labels&&m==='orbit');
+}
+
 function blocked(x, z, r = .22){
   for (const [x0, z0, x1, z1] of colliders) if (x > x0 - r && x < x1 + r && z > z0 - r && z < z1 + r) return true;
   for (const d of doors){
@@ -2956,13 +3041,14 @@ function blocked(x, z, r = .22){
   return false;
 }
 function stepWalk(dt){
-  if (!walkCtl.isLocked && !touchWalk) return;
+  if (!touchWalk) return;
   const sp = (keys.ShiftLeft || keys.ShiftRight ? 2.6 : 1.4) * dt, fwd = new THREE.Vector3();
   camera.getWorldDirection(fwd); fwd.y = 0; fwd.normalize();
   const right = new THREE.Vector3(-fwd.z, 0, fwd.x), mv = new THREE.Vector3();
   if (keys.KeyW || keys.ArrowUp) mv.add(fwd); if (keys.KeyS || keys.ArrowDown) mv.sub(fwd);
   if (keys.KeyD || keys.ArrowRight) mv.add(right); if (keys.KeyA || keys.ArrowLeft) mv.sub(right);
   if (touchWalk){ mv.addScaledVector(fwd, -joy.y).addScaledVector(right, joy.x); }
+  if(keys.KeyQ||keys.KeyR)camera.position.y=Math.max(.05,camera.position.y+sp*(keys.KeyR?1:-1));
   const mag = Math.min(1, mv.length());        // the farther the joystick is pushed, the faster you walk
   if (mag < .05) return;
   mv.normalize().multiplyScalar(sp * mag);
@@ -2972,6 +3058,9 @@ function stepWalk(dt){
 }
 addEventListener('keydown', e => {
   if (!active || e.target.matches('input,select,textarea')) return;
+  if(e.code==='Escape'&&choosing){chooseStart(false);return}
+  if(opt.mode==='walk'&&e.code==='Escape'){setMode('orbit');return}
+  if(opt.mode==='walk'&&e.code.startsWith('Arrow'))e.preventDefault();
   keys[e.code] = true;
   if (opt.mode === 'walk' && e.code === 'KeyE'){ const h = pick(); if (h?.door && h.dist < 2.5) h.door.open = !h.door.open; }
 });
@@ -2992,9 +3081,16 @@ function syncWalkTexts(){
 }
 function bindUI(){
   document.querySelectorAll('#modes3d .btn').forEach(b => b.onclick = () => setMode(b.dataset.mode));
-  // Touch devices walk with the joystick; desktop locks the mouse, falling back to the joystick if locking fails
-  $('#walkOverlay').onclick = () => COARSE ? startTouchWalk() : walkCtl.lock();
+  // Drag to look on desktop and touch, without requesting pointer lock.
+  $('#walkOverlay').onclick = startTouchWalk;
   document.addEventListener('pointerlockerror', () => { if (active && opt.mode === 'walk') startTouchWalk(); });
+  $('#pickWalk').onclick=()=>{
+    if(anim)return;
+    if(opt.mode==='walk'){setMode('orbit');setPose(isoWhole());fly=null}
+    window.select(null);chooseStart(!choosing);
+  };
+  $('#upEye').onclick=()=>camera.position.y+=.1;
+  $('#downEye').onclick=()=>camera.position.y=Math.max(.05,camera.position.y-.1);
   $('#walkExit').onclick = () => setMode('orbit');
   bindJoystick();
   syncWalkTexts();
@@ -3131,6 +3227,7 @@ function loop(){
   else if (fly){ const t = clamp01((now - fly.t0)/fly.dur); camTween(fly.A, fly.B, ease(t)); if (t >= 1) fly = null; }
   else if (opt.mode === 'orbit') orbit.update();
   else stepWalk(dt);
+  if(queuedWalk&&!anim){queuedWalk=false;setMode('walk')}
   doors.forEach(d => { const tg = d.open ? d.a1 : d.a0; d.cur += (tg - d.cur) * Math.min(1, dt*6); d.pivot.rotation.y = d.cur; });
   updateSel();
   renderFrame();
@@ -3145,7 +3242,7 @@ function shot(){
 
 function relang(){ syncWalkTexts(); if (inited) buildLabels(); }
 
-window.View3D = {assetsReady:()=>{if(active)sync(true)},enter, exit, relang, sync:() => sync(), shot, groundAt, flyToRoom:id => active && !anim && flyToRoom(id), walking:() => active && opt.mode === 'walk'};
+window.View3D = {stopWalk:()=>setMode('orbit'),frame:()=>{fly=null;setPose(isoWhole())},assetsReady:()=>{if(active)sync(true)},enter, exit, relang, sync:() => sync(), shot, groundAt, flyToRoom:id => active && !anim && flyToRoom(id), walking:() => active && opt.mode === 'walk'};
 
 /* Desktop app menu shortcuts (Ctrl+N/O/S/E) dispatched by the Electron main process */
 if (DSK && DSK.onMenu) DSK.onMenu(id => {
@@ -3155,5 +3252,5 @@ if (DSK && DSK.onMenu) DSK.onMenu(id => {
   else if (id === 'new') $('#reset').click();
 });
 </script>
-<script type="module" src="./studio.js?v=2"></script></body>
+<script type="module" src="./studio.js?v=3"></script></body>
 </html>
