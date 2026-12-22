@@ -1874,13 +1874,17 @@ function tableLamp(g,x,y,z){
   }
   shade.geometry.computeVertexNormals(); shade.castShadow=false;
   g.add(shade);
-  for (const [h,r] of [[.24,.132],[.433,.095]]) g.add(lathe([[r-.004,0],[r,0],[r,.005],[r-.004,.005]],brass,x,y+h,z,64));
+  for (const [h,r] of [[.24,.132],[.433,.095]]) {
+    const rim=lathe([[r-.004,0],[r,0],[r,.005],[r-.004,.005]],brass,x,y+h,z,64);
+    rim.castShadow=false; g.add(rim);
+  }
   if(bedsideCount++<2){
     const bulb=new THREE.PointLight(0xffb565,0,1.65,1.6);
     bulb.position.set(x,y+.32,z);
     bulb.shadow.mapSize.setScalar(COARSE?128:256);
     bulb.shadow.camera.near=.045;
     bulb.shadow.camera.far=1.65;
+    bulb.shadow.radius=3;
     bulb.shadow.bias=-.001;
     bulb.shadow.normalBias=.005;
     bulb.shadow.autoUpdate=false;
@@ -2940,7 +2944,7 @@ function makeInteriorPass(){
   });
   const uniforms={
     sourceColor:{value:target.texture}, sourceDepth:{value:target.depthTexture},
-    inverseProjection:{value:camera.projectionMatrixInverse}, projectionScale:{value:new THREE.Vector2()}
+    inverseProjection:{value:camera.projectionMatrixInverse}, projectionScale:{value:new THREE.Vector2()}, texel:{value:new THREE.Vector2()}
   };
   const material = new THREE.ShaderMaterial({
     uniforms,depthTest:false,depthWrite:false,
@@ -2952,14 +2956,21 @@ function makeInteriorPass(){
       varying vec2 st;
       uniform sampler2D sourceColor,sourceDepth;
       uniform mat4 inverseProjection;
-      uniform vec2 projectionScale;
+      uniform vec2 projectionScale, texel;
       vec3 positionAt(vec2 uv){
+        uv=(floor(uv/texel)+.5)*texel;
         vec4 p=inverseProjection*vec4(uv*2.-1.,texture2D(sourceDepth,uv).r*2.-1.,1.);
         return p.xyz/p.w;
       }
       void main(){
         vec3 p=positionAt(st);
-        vec3 normal=normalize(cross(dFdx(p),dFdy(p)));
+        // Work in actual depth texels even when the HDR buffer is scaled.
+        vec2 stepX=vec2(2.*texel.x,0.), stepY=vec2(0.,2.*texel.y);
+        vec3 left=p-positionAt(st-stepX), right=positionAt(st+stepX)-p;
+        vec3 down=p-positionAt(st-stepY), up=positionAt(st+stepY)-p;
+        vec3 dx=abs(left.z)<abs(right.z)?left:right;
+        vec3 dy=abs(down.z)<abs(up.z)?down:up;
+        vec3 normal=normalize(cross(dx,dy));
         vec3 base=texture2D(sourceColor,st).rgb;
         float obscured=0.;
         vec3 bounce=vec3(0.);
@@ -2978,7 +2989,7 @@ function makeInteriorPass(){
           obscured+=w;
           bounce+=min(texture2D(sourceColor,uv).rgb,vec3(2.))*w;
         }
-        vec3 shaded=base*(1.-min(.52,obscured*.092));
+        vec3 shaded=base*(1.-min(.41,obscured*.068));
         shaded+=bounce*.026*sqrt(max(base,vec3(.008)));
         gl_FragColor=vec4(shaded,1.);
         #include <tonemapping_fragment>
@@ -2995,6 +3006,7 @@ function makeInteriorPass(){
     renderer.getDrawingBufferSize(size);
     const ratio=Math.min(1,Math.sqrt(3200000/(size.x*size.y)));
     target.setSize(Math.max(1,Math.round(size.x*ratio)),Math.max(1,Math.round(size.y*ratio)));
+    uniforms.texel.value.set(1/target.width,1/target.height);
     uniforms.projectionScale.value.set(camera.projectionMatrix.elements[0]*.5,camera.projectionMatrix.elements[5]*.5);
     renderer.setRenderTarget(target);
     renderer.render(scene,camera);
