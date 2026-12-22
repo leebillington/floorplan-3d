@@ -282,9 +282,13 @@ main.drawer-panel #fab{opacity:0;visibility:hidden}
     <div class="grp only3d" id="toggles3d">
       <button class="btn chip on" data-t="furn">Furniture</button>
       <button class="btn chip on" data-t="labels">Labels</button>
-      <button class="btn chip" data-t="night">Night</button>
+
     </div>
-    <div class="grp only3d"><label class="range"><span>Sun</span> <input type="range" id="sun" min="7" max="18" step=".25" value="10" style="width:84px"><span id="sunT">10:00</span></label></div>
+    <div class="grp only3d"><select id="sky" class="btn" aria-label="Lighting preset">
+      <option value="day">Daylight</option><option value="soft">Overcast</option>
+      <option value="gold">Golden hour</option><option value="night">Night</option>
+    </select><label class="range" title="Illustrative sun path, local scene time"><span>Sun</span> <input type="range" id="sun" min="7" max="18" step=".25" value="10" style="width:84px"><span id="sunT">10:00</span></label>
+    <label class="range" title="Exposure compensation in stops"><span>EV</span><input id="ev" type="range" min="-1.5" max="1.5" step=".1" value="0" style="width:72px"><output for="ev" id="evT" style="min-width:3em;font-variant-numeric:tabular-nums">0.0</output></label></div>
     <div class="spacer"></div>
     <button class="btn" id="fullscreen" title="Fullscreen (Shift+F)" style="border:1px solid var(--line);background:#fff">⛶ Fullscreen</button>
     <details class="menu"><summary class="btn">File ▾</summary>
@@ -1485,7 +1489,7 @@ const stage = $('#stage'), host = $('#view3d');
 const OX = 6000, OY = 5300, H = 2.8, FOV = 45;       // plan center at the world origin, ceiling height 2.8 m
 const wx = x => (x - OX) / 1000, wz = y => (y - OY) / 1000, M = v => v / 1000;
 const SW = () => stage.clientWidth, SH = () => stage.clientHeight;
-const opt = {cut:2.8, furn:true, labels:true, night:false, hour:10, mode:'orbit'};
+const opt = {cut:2.8, furn:true, labels:true, sky:"day", ev:0, hour:10, mode:'orbit'};
 
 let inited = false, active = false, raf = 0, anim = null, fly = null;
 let renderer, labelRenderer, scene, camera, orbit, walkCtl, hemi, sun, ground, glassMat, wallMat, capMat, frameMat;
@@ -1624,9 +1628,21 @@ function floorMat(kind){
       let x0 = 0;
       [...joints[r], W].forEach(x1 => {
         g.fillStyle = rgbK(s.base, .9 + R()*.2); g.fillRect(x0, r*rowH, x1-x0, rowH);
-        g.strokeStyle = rgbK(s.base, .8); g.globalAlpha = .35; g.lineWidth = 1.2;
-        for (let k = 0; k < 7; k++){ const y = r*rowH + 6 + R()*(rowH-12); g.beginPath(); g.moveTo(x0, y);
-          for (let x = x0; x <= x1; x += 40) g.lineTo(x, y + Math.sin(x*.02 + k)*2.5); g.stroke(); }
+        g.save();
+        g.beginPath(); g.rect(x0,r*rowH,x1-x0,rowH); g.clip();
+        const knot = x0 + R()*(x1-x0), center = r*rowH + rowH*R();
+        for (let k = 0; k < 105; k++){
+          const y = r*rowH + R()*rowH;
+          g.strokeStyle = rgbK(s.base, R() < .5 ? .62 : 1.3);
+          g.globalAlpha = .04 + .17*R(); g.lineWidth = .4 + R()*1.3; g.beginPath();
+          for (let x=x0; x<x1+5; x+=5){
+            const grain = Math.sin(.018*x + y*.04)*2 + Math.sin(.043*x + y*.08)*.7;
+            const bend = (y-center)*.7*Math.exp(-(((x-knot)/60)**2 + ((y-center)/18)**2));
+            g.lineTo(x,y+grain+bend+R()*.55);
+          }
+          g.stroke();
+        }
+        g.restore();
         g.globalAlpha = 1; g.fillStyle = rgbK(s.base, .62); g.fillRect(x1-1.5, r*rowH, 3, rowH); x0 = x1;
       });
       g.fillStyle = rgbK(s.base, .62); g.fillRect(0, r*rowH, W, 2.5);
@@ -1644,7 +1660,7 @@ function floorMat(kind){
   const t = new THREE.CanvasTexture(cv);
   t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(1/s.sx, 1/s.sy);
   t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = renderer.capabilities.getMaxAnisotropy();
-  return floorMats[kind] = new THREE.MeshStandardMaterial({map:t, roughness:s.rough});
+  return floorMats[kind] = new THREE.MeshStandardMaterial({map:t, roughness:s.rough, bumpMap:wood || s.grout ? t : null, bumpScale:wood ? .0018 : .003});
 }
 
 /* ======================= Geometry helpers (y = base height) ======================= */
@@ -1745,6 +1761,26 @@ function tableLamp(g, x, y, z, s = 1){
 const plate = (g, r, x, y, z) => g.add(lathe([[0, 0], [r*.6, 0], [r*.72, .008], [r, .02]], ceramic({side:THREE.DoubleSide}), x, y, z, 32));
 
 /* ======================= Furniture models (local coords: back faces -z) ======================= */
+// A single reusable falloff texture grounds objects even in diffuse light.
+let contactMaterial;
+function contactPatch(w, d) {
+  if (!contactMaterial) {
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = 128;
+    const ctx = cv.getContext('2d'), pixels = ctx.createImageData(128,128);
+    for (let y=0;y<128;y++) for (let x=0;x<128;x++) {
+      const edge = Math.hypot(Math.max(0,Math.abs(x-63.5)-36), Math.max(0,Math.abs(y-63.5)-36));
+      pixels.data[(y*128+x)*4+3] = Math.round(62 * Math.exp(-edge*edge/170));
+    }
+    ctx.putImageData(pixels,0,0);
+    contactMaterial = new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(cv), transparent:true, depthWrite:false, toneMapped:false});
+  }
+  const patch = new THREE.Mesh(new THREE.PlaneGeometry(w*1.38,d*1.38),contactMaterial);
+  patch.rotation.x = -Math.PI/2;
+  patch.position.y = .002;
+  patch.raycast = () => {};
+  return patch;
+}
 function buildFurniture(f){
   const g = new THREE.Group(), w = M(f.w), d = M(f.d), c = f.color || '#ddd', bz = -d/2, R = rng(Math.round(f.w*7 + f.d*13 + f.cx + f.cy));
   switch (f.type){
@@ -2226,6 +2262,7 @@ function buildFurniture(f){
     }
     default: g.add(box(w, .8, d, c));
   }
+  if (!['rug','baycushion','acwall','waterheater','tv'].includes(f.type)) g.add(contactPatch(w,d));
   g.position.set(wx(f.cx), 0, wz(f.cy));
   g.rotation.y = -f.rot * Math.PI/180;       // plan clockwise rotation → negative rotation around the Y axis
   g.userData.fid = f.id;
@@ -2260,7 +2297,8 @@ function buildArch(){
     if (bay){ fl.castShadow = true; archUp.add(fl); } else archFloor.add(fl);
     // Ceiling: normals face down, visible only when looking up from inside
     const cg = new THREE.ShapeGeometry(shapeOf(r.poly, true)); cg.rotateX(Math.PI/2);
-    const ceil = new THREE.Mesh(cg, mat('#fbfaf7', {roughness:1})); ceil.position.y = H; ceil.visible = top >= H; archUp.add(ceil);
+    const ceil = new THREE.Mesh(cg, mat('#fbfaf7', {roughness:1})); ceil.position.y = H; ceil.userData.ceiling = true;
+    ceil.material.shadowSide = THREE.DoubleSide; ceil.visible = top >= H; archUp.add(ceil);
     if (r.at){
       const lamp = new THREE.Mesh(new THREE.CylinderGeometry(.22, .22, .02, 32), new THREE.MeshStandardMaterial({color:'#fff', emissive:'#fff2d6', emissiveIntensity:.3}));
       lamp.position.set(wx(r.at[0]), H - .012, wz(r.at[1])); lamp.visible = top >= H; lampG.add(lamp);
@@ -2354,18 +2392,35 @@ function applyGrow(){
 
 /* ======================= Sunlight / night ======================= */
 function applyLight(){
-  const t = (opt.hour - 6) / 12, az = Math.PI * (.15 + t*.7), el = Math.sin(Math.PI*t) * 1.05 + .15, warm = 1 - Math.sin(Math.PI*t);
-  sun.position.set(Math.cos(az)*18, Math.sin(el)*20 + 3, -Math.sin(az)*10 + 8); sun.target.position.set(0, 0, 0);
-  sun.color.setHSL(.09, .5 + warm*.4, .92 - warm*.12);
-  sun.intensity = opt.night ? .05 : 1.4 + Math.sin(Math.PI*t)*1.6;
-  hemi.intensity = opt.night ? .12 : 1.1;
-  scene.background = new THREE.Color(opt.night ? 0x1c2130 : 0xf7f4ee);
-  ground.material.color.set(opt.night ? 0x2a2e38 : 0xf2eee7);
-  lampG.children.forEach(o => { if (o.isPointLight) o.intensity = opt.night ? 6 : 0; else o.material.emissiveIntensity = opt.night ? 2 : .3; });
-  renderer.toneMappingExposure = opt.night ? 1.25 : 1.05;
-  envK = opt.night ? .15 : 1; matCache.forEach(m => { if (m.envMap) m.envMapIntensity = m.userData.env*envK; });
+  const night = opt.sky === 'night', soft = opt.sky === 'soft', indoors = opt.mode === 'walk';
+  // Artistic east-to-west path. Keep the light at a constant radius for the shadow frustum.
+  const phase = night ? .32 : (opt.hour - 6) / 12;
+  const high = Math.sin(Math.PI * phase), warm = (1 - high) ** 1.35;
+  const az = (.1 + .8 * phase) * Math.PI, el = .13 + high * .98;
+  sun.position.setFromSphericalCoords(24, Math.PI/2 - el, Math.PI/2 - az);
+  sun.color.set(night ? 0xadcaff : 0xfff5e5);
+  if (!night && !soft) sun.color.lerp(new THREE.Color(0xff9648), warm);
+  sun.intensity = night ? .28 : soft ? .38 : 2.15 + high * 1.15;
+  hemi.color.set(night ? 0x91afff : 0xddeaff);
+  hemi.groundColor.set(night ? 0x9a776e : 0xd9bca0);
+  hemi.intensity = night ? .36 : (soft ? 2.25 : 1.38 - .48 * warm) + (indoors ? .38 : 0);
+  archUp.children.forEach(o => { if (o.userData.ceiling) o.castShadow = indoors; });
+  scene.background = new THREE.Color(night ? 0x172239 : soft ? 0xe3e8ee : 0xeaf2fa);
+  if (!night && !soft) scene.background.lerp(new THREE.Color(0xffce9c), warm);
+  ground.material.color.set(night ? 0x434f66 : soft ? 0xe3e5e8 : 0xeeeae3);
+  const lamps = night ? 1 : soft ? 0 : .35 * warm;
+  lampG.children.forEach(o => {
+    if (o.isPointLight) o.intensity = 5.4 * lamps;
+    else o.material.emissiveIntensity = .12 + 2.2 * lamps;
+  });
+  renderer.toneMappingExposure = (night ? 1.21 : indoors ? 1.23 : 1) * 2 ** opt.ev;
+  envK = night ? .23 : soft ? .85 : 1 - .32 * warm;
+  matCache.forEach(m => { if (m.envMap) m.envMapIntensity = m.userData.env * envK; });
+  $('#sun').disabled = night;
+  if (!night) $('#sun').value = opt.hour;
   const h = Math.floor(opt.hour), m = Math.round((opt.hour - h)*60);
-  $('#sunT').textContent = `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}`;
+  $('#sunT').textContent = night ? 'Night' : String(h).padStart(2,'0') + ':' + String(m).padStart(2,'0');
+  $('#evT').textContent = (opt.ev > 0 ? '+' : '') + opt.ev.toFixed(1);
 }
 
 /* ======================= Camera poses / animation ======================= */
@@ -2577,7 +2632,7 @@ addEventListener('keydown', e => {
 addEventListener('keyup', e => keys[e.code] = false);
 
 /* ======================= Toolbar ======================= */
-function syncModeBtns(){ document.querySelectorAll('#modes3d .btn').forEach(b => b.classList.toggle('on', b.dataset.mode === opt.mode)); }
+function syncModeBtns(){ if (inited) applyLight(); document.querySelectorAll('#modes3d .btn').forEach(b => b.classList.toggle('on', b.dataset.mode === opt.mode)); }
 function syncCutBtns(){ document.querySelectorAll('[data-cut]').forEach(b => b.classList.toggle('on', +b.dataset.cut === opt.cut)); }
 function syncWalkTexts(){
   const t = COARSE
@@ -2604,9 +2659,19 @@ function bindUI(){
     const k = b.dataset.t; opt[k] = !opt[k]; b.classList.toggle('on', opt[k]);
     if (k === 'furn'){ furnG.visible = opt.furn; if (!opt.furn && ui.sel?.kind === 'furn') window.select(null); }
     if (k === 'labels') showLabels(opt.labels && opt.mode === 'orbit' && !anim);
-    if (k === 'night') applyLight();
+
   });
-  $('#sun').oninput = e => { opt.hour = +e.target.value; applyLight(); };
+  $('#sky').onchange = e => {
+    opt.sky = e.target.value;
+    opt.hour = {day:10, soft:12, gold:17.25, night:21}[opt.sky];
+    applyLight();
+  };
+  $('#sun').oninput = e => {
+    opt.hour = +e.target.value;
+    if (opt.sky === 'gold') opt.sky = $('#sky').value = 'day';
+    applyLight();
+  };
+  $('#ev').oninput = e => { opt.ev = +e.target.value; applyLight(); };
 }
 
 /* ======================= Main loop ======================= */
