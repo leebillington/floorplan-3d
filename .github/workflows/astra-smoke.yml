@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-15]
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["ubuntu-22.04","windows-latest","macos-15"]' || '["ubuntu-22.04"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
@@ -24,7 +24,14 @@ jobs:
           node-version: 24
       - run: npm run test:astra
         working-directory: desktop
-      - run: npm run astra
+      - name: Start the desktop editor with the ChatGPT SDK
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a npm run astra
+          else
+            npm run astra
+          fi
         working-directory: desktop
         env:
           FP_SMOKE: '1'
