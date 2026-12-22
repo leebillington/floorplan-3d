@@ -37,7 +37,8 @@ jobs:
           ver=$(node -p "require('electron/package.json').version")
           archive="electron-v$ver-darwin-arm64.zip"
           gh release download "v$ver" --repo electron/electron -p "$archive" -p SHASUMS256.txt
-          grep " $archive$" SHASUMS256.txt | sha256sum --check
+          hash=$(awk -v f="$archive" '{gsub(/\r/,""); if ($2==f || $2=="*"f) print $1}' SHASUMS256.txt)
+          echo "$hash  $archive" | sha256sum -c -
           unzip -q "$archive" -d mac-bin
           root="$PWD/mac-bin/Electron.app"
           mv "$root" "$bundle"
