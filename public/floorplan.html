@@ -620,7 +620,7 @@ function syncLayout(){
   }
   $('#vBed').hidden=!!b;ui.sel=null;ui.mA=null;ui.mCur=null;
   renderOpenings();renderDims();
-  if(changed){fitView();if(b?.open&&state.furniture.length)ui.sel={kind:'furn',id:state.furniture[0]?.id};}
+  if(changed){fitView();}
 }
 
 let state = load() || defaultState();
@@ -867,7 +867,7 @@ function renderOpenings(){
 function renderLabels(){
   const g = $('#gLabels');
   g.setAttribute('display', ui.layers.labels ? 'inline' : 'none');
-  g.innerHTML = ROOMS.filter(r => r.at).map(r => {
+  g.innerHTML = ROOMS.filter(r => r.at&&!state.roomBox?.open).map(r => {
     const [x,y] = r.at, halo = 'stroke="#fbf9f4" stroke-width="45" paint-order="stroke" stroke-linejoin="round"';
     return `<text x="${x}" y="${y}" font-size="250" font-weight="600" text-anchor="middle" fill="#2b2824" ${halo}>${esc(state.rooms[r.id].name)}</text>
       <text x="${x}" y="${y+260}" font-size="175" text-anchor="middle" fill="#7d7366" ${halo}>${sqText(area(r.poly))}</text>`;
@@ -888,7 +888,7 @@ function renderDims(){
   };
   const g = $('#gDims');
   const b=state.roomBox;
-  g.innerHTML = b ? chain(true,5300-b.d/2-400,6000-b.w/2,[b.w])+chain(false,6000-b.w/2-400,5300-b.d/2,[b.d]) :
+  g.innerHTML = b?.open ? "" : b ? chain(true,5300-b.d/2-400,6000-b.w/2,[b.w])+chain(false,6000-b.w/2-400,5300-b.d/2,[b.d]) :
     chain(true,-750,0,[1580,240,2760,240,1540,240,3670]) + chain(true,-1250,0,[10270]) +
     chain(true,11350,0,[2180,240,2160,240,5450,240,1340]) + chain(true,11850,0,[11850]) +
     chain(false,-800,0,[3370,1580,240,2770,240,2360]) + chain(false,-1300,0,[10560]) +
@@ -968,12 +968,22 @@ function renderPanel(){
   $('#modelScale').onclick=()=>window.importStudio?.scaleModel(model);
   const p = $('#panel');
   if (ui.sel?.kind === 'furn'){ const f = getF(ui.sel.id); if (f){ p.innerHTML = furnPanel(f); bindFurnPanel(f); return; } }
+  if(state.roomBox?.open&&ui.sel?.kind==='room')ui.sel=null;
   if (ui.sel?.kind === 'room'&&!ROOMS.some(r=>r.id===ui.sel.id))ui.sel=null;
   if (ui.sel?.kind === 'room'){ p.innerHTML = roomPanel(ROOMS.find(r => r.id === ui.sel.id)); bindRoomPanel(); return; }
   p.innerHTML = overviewPanel(); bindOverview();
 }
 
 function overviewPanel(){
+  const model=state.roomBox?.open&&mainModel();
+  if(model)return `<section><h3>Imported scene</h3>
+    <p style="overflow-wrap:anywhere">${esc(model.name)}</p>
+    <table>${[['Width',model.w],['Depth',model.d],['Height',model.height]].map(([label,n])=>'<tr><td>'+label+'</td><td class="r">'+lengthText(n)+'</td></tr>').join('')}</table>
+    <p class="muted">Outside dimensions include any labels or lines in the file. The surrounding platform is excluded.</p>
+    <div class="actions"><button class="btn" id="fitScale">Scale model</button></div>
+    </section><section><h3>Walk through</h3><p>Choose Walk to enter, or Pick start to place yourself on a visible floor. This browser remembers the spot.</p>
+    <div class="actions"><button class="btn primary" id="startNow">Walk</button><button class="btn" id="pickNow">Pick start</button></div>
+    <p class="muted">Drag to look. Move with WASD, arrow keys or the joystick. Press Esc to exit.</p></section>`;
   const rows = ROOMS.map(r => {
     const st = state.rooms[r.id];
     return `<tr class="click" data-room="${r.id}"><td><span class="sw" style="background:${MATS[st.mat].sw}"></span>${esc(st.name)}${r.counted===false?' <span class="muted">*</span>':''}</td>
@@ -1015,6 +1025,16 @@ function overviewPanel(){
   </div></section>`}`;
 }
 function bindOverview(){
+  if($('#fitScale')){
+    $('#fitScale').onclick=()=>$('#modelScale').click();
+    const launch=async pick=>{
+      if(switching)return;
+      if(!is3D())await setView('3d');
+      if(pick)$('#pickWalk').click();else document.querySelector('[data-mode="walk"]').click();
+    };
+    $('#startNow').onclick=()=>launch(false);$('#pickNow').onclick=()=>launch(true);
+    return;
+  }
   document.querySelectorAll('#panel tr[data-room]').forEach(tr => tr.onclick = () => { select({kind:'room', id:tr.dataset.room}); if (is3D()) window.View3D.flyToRoom(tr.dataset.room); });
   $('#clearMeasure').onclick = () => state.measures.length && mutate(() => state.measures = []);
   $('#clearFurn').onclick = clearLayout;
@@ -1678,6 +1698,7 @@ function init(){
   host.addEventListener('pointerdown', e => {
     if (choosing || e.target !== cv || !e.isPrimary || anim || opt.mode !== 'orbit' || ui.sel?.kind !== 'furn') return;
     const h = pick(e), f = h?.fid === ui.sel.id && getF(h.fid), g = f && groundAt(e.clientX, e.clientY);
+    if(state.roomBox?.open&&f===mainModel())return;
     if (!g) return;
     fdrag = {id:f.id, pid:e.pointerId, sx:e.clientX, sy:e.clientY, ox:g.x - f.cx, oy:g.y - f.cy, before:snap(), moved:false};
     orbit.enabled = false; fly = null; cv.setPointerCapture(e.pointerId);
@@ -1714,7 +1735,7 @@ function init(){
     const h = pick(e);
     if (h?.door) h.door.open = !h.door.open;
     else if (h?.fid) window.select({kind:'furn', id:h.fid});
-    else if (h?.room) window.select({kind:'room', id:h.room});
+    else if (h?.room&&!state.roomBox?.open) window.select({kind:'room', id:h.room});
     else window.select(null);
   });
   new ResizeObserver(() => {
@@ -2709,7 +2730,7 @@ function buildFurn(){
 
 function buildLabels(){
   labelG.children.slice().forEach(o => { o.element.remove(); labelG.remove(o); });
-  ROOMS.filter(r => r.at).forEach(r => {
+  ROOMS.filter(r => r.at&&!state.roomBox?.open).forEach(r => {
     const el = document.createElement('div'); el.className = 'rlabel';
     el.innerHTML = `${esc(state.rooms[r.id].name)}<small>${sqText(area(r.poly),1)}</small>`;
     const o = new CSS2DObject(el); o.position.set(wx(r.at[0]), opt.cut + .15, wz(r.at[1])); o.visible = labelG.visible; labelG.add(o);
@@ -2717,6 +2738,7 @@ function buildLabels(){
   const counted = ROOMS.filter(r => r.counted !== false);
   $('#roomList').innerHTML = counted.map(r => `<button data-room="${r.id}"><span>${esc(state.rooms[r.id].name)}</span><small>${sqText(area(r.poly))}</small></button>`).join('')
     + `<button data-room="__all"><span>Whole home</span><small>${sqText(counted.reduce((a,r)=>a+area(r.poly),0))}</small></button>`;
+  if(state.roomBox?.open)$('#roomList').innerHTML='<button data-room="__all"><span>Fit model</span></button>';
   document.querySelectorAll('#roomList button').forEach(b => b.onclick = () => {
     document.querySelectorAll('#roomList button').forEach(x => x.classList.toggle('on', x === b));
     if (opt.mode === 'walk') setMode('orbit');
@@ -2968,7 +2990,7 @@ let choosing=false, priorCut=H,queuedWalk=false;
 function chooseStart(on){
   choosing=on;$('#pickWalk').classList.toggle('on',on);
   $('#pickWalk').textContent=on?'Cancel start':'Pick start';
-  $('#startHint').hidden=!on;
+  $('#startHint').hidden=!on;$('#hint3d').style.visibility=on?'hidden':'';
   renderer.domElement.style.cursor=on?'crosshair':'';
 }
 function walkPoint(e){
@@ -2983,7 +3005,49 @@ function walkPoint(e){
   }
   return null;
 }
+
+function walkKey(){
+  const f=state.roomBox?.open&&mainModel();
+  return f&&'fp-walk-'+[f.asset,f.w,f.d,f.height,f.rot,f.cx,f.cy].join(':');
+}
+function rememberedPoint(){
+  const id=walkKey(); if(!id)return null;
+  try{
+    const p=JSON.parse(localStorage.getItem(id));
+    if(Array.isArray(p)&&p.length===3&&p.every(Number.isFinite))return new THREE.Vector3(...p);
+  }catch{}
+  return null;
+}
+function lookIntoRoom(start,goal){
+  if(!state.roomBox?.open||!opt.furn)return;
+  const model=mainModel();
+  const root=model&&furnG.children.find(o=>o.userData.fid===model.id);
+  if(!root||model.height<1400)return;
+  root.updateWorldMatrix(true,true);
+  // Choose a broad, unobstructed view. Prefer the center if it's already clear.
+  const test=new THREE.Raycaster(camera.position.clone(),new THREE.Vector3(),.01,6);
+  const dir=Math.atan2(goal.x-start.x,goal.z-start.z);
+  const distances=[];
+  for(let i=0;i<12;i++){
+    const a=dir+i*Math.PI/6;
+    test.ray.direction.set(Math.sin(a),-.035,Math.cos(a)).normalize();
+    distances.push(test.intersectObject(root,true)[0]?.distance??6);
+  }
+  if(distances[0]>2.1&&Math.min(distances[1],distances[11])>1.2)return;
+  let best=-1;
+  distances.forEach((distance,i)=>{
+    const left=distances[(i+11)%12],right=distances[(i+1)%12];
+    const score=Math.min(4,distance)+.7*Math.min(left,right,3)+.6*Math.cos(i*Math.PI/6);
+    if(score>best){
+      best=score;
+      const a=dir+i*Math.PI/6;
+      goal.set(start.x+3*Math.sin(a),camera.position.y-.26,start.z+3*Math.cos(a));
+    }
+  });
+}
+
 function defaultStart(){
+  const remembered=rememberedPoint(); if(remembered)return remembered;
   if(!state.roomBox)return new THREE.Vector3(wx(4200),0,wz(8755));
   const model=state.roomBox.open&&mainModel();
   if(!model)return new THREE.Vector3(0,0,state.roomBox.d/4000);
@@ -3017,6 +3081,8 @@ function setMode(m,point=null){
     camera.position.copy(start);camera.position.y+=1.6;
     const goal=state.roomBox||point?new THREE.Vector3(0,camera.position.y-.18,0):new THREE.Vector3(wx(7000),1.5,wz(8755));
     if(Math.hypot(start.x-goal.x,start.z-goal.z)<.65)goal.set(start.x,camera.position.y-.15,start.z-3);
+    if(point&&walkKey())try{localStorage.setItem(walkKey(),JSON.stringify(point.toArray()))}catch{}
+    lookIntoRoom(start,goal);
     camera.lookAt(goal);
     camera.fov=72;camera.updateProjectionMatrix();
     startTouchWalk();$('#cross').style.display='block';$('#walkHeight').hidden=false;
