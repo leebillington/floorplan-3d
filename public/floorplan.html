@@ -1530,7 +1530,7 @@ function init(){
 
   const pm = new THREE.PMREMGenerator(renderer); envTex = pm.fromScene(new RoomEnvironment(), .04).texture; pm.dispose();
   glassMat = new THREE.MeshPhysicalMaterial({color:0xcfe6ef, roughness:.05, transparent:true, opacity:.28, depthWrite:false, side:THREE.DoubleSide});
-  wallMat = mat('#f4f1eb', {roughness:.92}); capMat = mat('#34312d', {roughness:.9}); frameMat = mat('#5d6166', {roughness:.5, metalness:.4});
+  wallMat = finish('plaster','#f4f1eb'); capMat = mat('#34312d', {roughness:.9}); frameMat = mat('#5d6166', {roughness:.5, metalness:.4});
 
   archFloor = new THREE.Group(); archUp = new THREE.Group(); furnG = new THREE.Group(); labelG = new THREE.Group(); lampG = new THREE.Group();
   scene.add(archFloor, archUp, furnG, labelG, lampG);
@@ -1595,8 +1595,8 @@ function init(){
 /* ======================= Materials ======================= */
 const matCache = new Map();
 let envTex = null, envK = 1;
-function mat(color, o = {}){
-  const key = color + JSON.stringify(o);
+function mat(color, o = {}, surface = ""){
+  const key = surface + color + JSON.stringify(o);
   if (!matCache.has(key)){
     const m = new THREE.MeshStandardMaterial({color, roughness:.7, ...o});
     // Metals / glossy surfaces get environment reflections; matte materials like walls don't, to avoid washing out the scene
@@ -1614,6 +1614,91 @@ const TEX = {
   antislip:{sx:.3, sy:.3, base:'#d3d8d4', grout:'#aab2ac', rough:.8}, marble:{sx:1.2, sy:1.2, base:'#f2efe9', grout:'#d9d2c4', rough:.18},
   terrazzo:{sx:.5, sy:.5, base:'#e6dfd3', rough:.4}, carpet:{sx:.3, sy:.3, base:'#c6bfd2', rough:1},
 };
+// Bake soft architectural occlusion and diffuse window fill in plan coordinates.
+// Both textures use a dedicated UV set, independent of floor grain and grout.
+function planTexture(size) {
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = size;
+  const tex = new THREE.CanvasTexture(cv);
+  tex.channel = 1;
+  tex.flipY = false;
+  return tex;
+}
+const planAO = planTexture(COARSE ? 512 : 1024), windowFill = planTexture(512);
+const atlasSpan = 16000;
+function mapPlanUV(geo) {
+  const p = geo.attributes.position, uv = new Float32Array(2*p.count);
+  for (let i=0; i<p.count; i++) {
+    uv[2*i] = .5 + p.getX(i)*1000/atlasSpan;
+    uv[2*i+1] = .5 + p.getZ(i)*1000/atlasSpan;
+  }
+  geo.setAttribute('uv1',new THREE.BufferAttribute(uv,2));
+}
+function bakePlanLight() {
+  const oc = planAO.image.getContext('2d'), n = planAO.image.width, k = n/atlasSpan;
+  oc.fillStyle = '#fff'; oc.fillRect(0,0,n,n);
+  const solids = WALLS.filter((_,i) => !state.demolished.includes('w'+i)).concat(WINS);
+  oc.save();
+  // Offset the source off-canvas so only its blurred shadow reaches the mask.
+  oc.fillStyle = '#000'; oc.shadowOffsetX = n;
+  for (const [radius, opacity] of [[480,.36],[110,.56],[38,.48]]) {
+    oc.shadowBlur = radius*k;
+    oc.shadowColor = 'rgba(0,0,0,'+opacity+')';
+    oc.beginPath();
+    for (const [x,y,u,v] of solids)
+      oc.rect((x-OX)*k-n/2,(y-OY)*k+n/2,(u-x)*k,(v-y)*k);
+    oc.fill();
+  }
+  oc.restore();
+  planAO.needsUpdate = true;
+  const ctx = windowFill.image.getContext('2d'), m = windowFill.image.width;
+  ctx.fillStyle = '#000'; ctx.fillRect(0,0,m,m);
+  ctx.save();
+  ctx.translate(m/2,m/2); ctx.scale(m/atlasSpan,m/atlasSpan);
+  ctx.globalCompositeOperation = 'lighter';
+  for (const [x,y,u,v] of [...WINS,...SLIDES.map(d=>d.rect)]) {
+    ctx.save();
+    ctx.translate((x+u)/2-OX,(y+v)/2-OY);
+    if (v-y > u-x) ctx.rotate(Math.PI/2);
+    const length = Math.max(u-x,v-y);
+    ctx.scale(700+length*.58,Math.min(2600,1200+length*.55));
+    const g = ctx.createRadialGradient(0,0,0,0,0,1);
+    g.addColorStop(0,'#b9dafa'); g.addColorStop(.45,'#536580'); g.addColorStop(1,'#000');
+    ctx.fillStyle = g; ctx.fillRect(-1,-1,2,2);
+    ctx.restore();
+  }
+  ctx.restore();
+  windowFill.needsUpdate = true;
+}
+
+// Shared seamless neutral maps preserve the user's furniture colors.
+const finishes = new Map();
+function finish(kind, color) {
+  if (!finishes.has(kind)) {
+    const cv = document.createElement('canvas'), size = 256;
+    cv.width = cv.height = size;
+    const ctx = cv.getContext('2d'), img = ctx.createImageData(size,size), rand = rng(8421);
+    for (let y=0; y<size; y++) for (let x=0; x<size; x++) {
+      const u=x*Math.PI/128, v=y*Math.PI/128, i=(y*size+x)*4;
+      const phase = v*23 + 2*Math.sin(u+v) + Math.sin(3*u-v);
+      const detail = kind === 'wood' ? 10*Math.sin(phase) + 5*Math.sin(phase*3) + 4*Math.cos(6*v) :
+        kind === 'linen' ? 11*Math.sin(u*48)*Math.cos(v*48) + 5*Math.cos(v*96) : 0;
+      const value = (kind === 'plaster' ? 249 : 238) + detail + (rand()-.5)*(kind==='linen'?22:12);
+      img.data[i]=img.data[i+1]=img.data[i+2]=value; img.data[i+3]=255;
+    }
+    ctx.putImageData(img,0,0);
+    const tex = new THREE.CanvasTexture(cv);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = Math.min(4,renderer.capabilities.getMaxAnisotropy());
+    if (kind==='linen') tex.repeat.set(3,3);
+    finishes.set(kind,tex);
+  }
+  const m = mat(color, {roughness:kind === 'wood' ? .52 : kind === 'linen' ? .96 : .92}, kind);
+  m.map = m.bumpMap = finishes.get(kind);
+  m.bumpScale = kind==='linen' ? .0012 : .00065;
+  return m;
+}
 const floorMats = {};
 function floorMat(kind){
   if (floorMats[kind]) return floorMats[kind];
@@ -1660,7 +1745,7 @@ function floorMat(kind){
   const t = new THREE.CanvasTexture(cv);
   t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(1/s.sx, 1/s.sy);
   t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = renderer.capabilities.getMaxAnisotropy();
-  return floorMats[kind] = new THREE.MeshStandardMaterial({map:t, roughness:s.rough, bumpMap:wood || s.grout ? t : null, bumpScale:wood ? .0018 : .003});
+  return floorMats[kind] = new THREE.MeshStandardMaterial({map:t, roughness:s.rough, aoMap:planAO, lightMap:windowFill, bumpMap:wood || s.grout ? t : null, bumpScale:wood ? .0018 : .003});
 }
 
 /* ======================= Geometry helpers (y = base height) ======================= */
@@ -1715,8 +1800,8 @@ const hwMat = () => mat('#b9b3a8', {metalness:.85, roughness:.3});
 const blackMetal = () => mat('#2b2b2d', {metalness:.6, roughness:.4});
 const mirror = () => mat('#dfeaee', {metalness:.55, roughness:.06});
 const ceramic = (o = {}) => mat('#fbfbf9', {roughness:.12, ...o});
-const fabric = c => mat(c, {roughness:.96});
-const woodM = c => mat(c, {roughness:.55});
+const fabric = c => finish('linen',c);
+const woodM = c => finish('wood',c);
 const screenMat = (glow = '#1a2636') => mat('#0b0e13', {roughness:.1, metalness:.3, emissive:glow, emissiveIntensity:.35});
 const glowMat = (c = '#fff4dc', e = '#ffdca0', k = .5) => mat(c, {emissive:e, emissiveIntensity:k, roughness:.9, side:THREE.DoubleSide});
 
@@ -2275,23 +2360,28 @@ function wallBox([x0, y0, x1, y1], yb, yt, m){
   if (yt - yb <= .001) return;
   const o = new THREE.Mesh(new THREE.BoxGeometry(M(x1-x0), yt-yb, M(y1-y0)), m || [wallMat, wallMat, capMat, wallMat, wallMat, wallMat]);
   o.position.set(wx((x0+x1)/2), (yb+yt)/2, wz((y0+y1)/2)); o.castShadow = o.receiveShadow = true; archUp.add(o);
-  // Walk aid: wall edge lines + baseboards so adjacent walls and corners read clearly (walk mode only)
-  const ln = new THREE.LineSegments(new THREE.EdgesGeometry(o.geometry), edgeMat); ln.position.copy(o.position); ln.userData.walkOnly = true; ln.visible = opt.mode === 'walk'; archUp.add(ln);
   if (yb <= .001){
     const p = o.geometry.parameters, sh = Math.min(.12, yt), sk = new THREE.Mesh(new THREE.BoxGeometry(p.width + .02, sh, p.depth + .02), skirtMat);
-    sk.position.set(o.position.x, sh/2, o.position.z); sk.userData.walkOnly = true; sk.visible = opt.mode === 'walk'; archUp.add(sk);
+    sk.position.set(o.position.x, sh/2, o.position.z); sk.receiveShadow = true;
+    archUp.add(sk);
+    const bead = new THREE.Mesh(new THREE.BoxGeometry(p.width+.032,.018,p.depth+.032),trimMat);
+    bead.position.set(o.position.x,sh-.009,o.position.z);
+    bead.receiveShadow = true; archUp.add(bead);
   }
 }
-const edgeMat = new THREE.LineBasicMaterial({color:0x6f675b}), skirtMat = new THREE.MeshStandardMaterial({color:'#8b7f6e', roughness:.6});
+const skirtMat = new THREE.MeshStandardMaterial({color:'#c2b6a3', roughness:.62});
+const trimMat = new THREE.MeshStandardMaterial({color:'#eee6d7', roughness:.5});
 function shapeOf(poly, flip){ const s = new THREE.Shape(); poly.forEach(([x, y], i) => s[i ? 'lineTo' : 'moveTo'](wx(x), flip ? wz(y) : -wz(y))); return s; }
 
 function buildArch(){
+  bakePlanLight();
   clearGroup(archFloor); clearGroup(archUp); lampG.clear(); doors.length = 0; colliders = [];
   const top = opt.cut;
   ROOMS.forEach(r => {
     const m = floorMat(state.rooms[r.id].mat), bay = r.counted === false;
     const geo = bay ? new THREE.ExtrudeGeometry(shapeOf(r.poly), {depth:.45, bevelEnabled:false}) : new THREE.ShapeGeometry(shapeOf(r.poly));
     geo.rotateX(-Math.PI/2);
+    mapPlanUV(geo);
     const fl = new THREE.Mesh(geo, bay ? [m, mat('#e9e4da')] : m);
     fl.receiveShadow = true; fl.userData.room = r.id;
     if (bay){ fl.castShadow = true; archUp.add(fl); } else archFloor.add(fl);
@@ -2321,6 +2411,18 @@ function buildArch(){
     const gTop = Math.min(head, top); if (gTop <= sill) return;
     const [x0, y0, x1, y1] = r, hz = (x1-x0) >= (y1-y0), L = M(hz ? x1-x0 : y1-y0), gh = gTop - sill, cx = wx((x0+x1)/2), cz = wz((y0+y1)/2);
     const pane = new THREE.Mesh(new THREE.BoxGeometry(hz ? L : .01, gh, hz ? .01 : L), glassMat); pane.position.set(cx, sill + gh/2, cz); archUp.add(pane);
+    // Seat the sash inside the opening. Keep the sill below the cut plane.
+    const depth = M(hz ? y1-y0 : x1-x0);
+    const trim = (length,height,width,offset,y,material) => {
+      const part = box(hz ? length : width,height,hz ? width : length, material,
+        cx+(hz ? offset : 0), y, cz+(hz ? 0 : offset));
+      archUp.add(part);
+    };
+    trim(L+.08,.035,depth+.095,0,sill-.035,woodM('#ac8261'));
+    trim(L,.065,depth+.028,0,sill-.10,skirtMat);
+    for (const side of [-1,1]) trim(.055,gh,depth+.024,side*(L-.055)/2,sill,trimMat);
+    if (gTop === head) trim(L+.08,.065,depth+.04,0,head-.065,trimMat);
+    if (gh > 1.1) trim(L,.025,.055,0,sill+gh*.63,frameMat);
     const n = Math.max(1, Math.round(L/.9));
     for (let k = 0; k <= n; k++){ const t = -L/2 + k*L/n, mu = new THREE.Mesh(new THREE.BoxGeometry(hz ? .04 : .06, gh, hz ? .06 : .04), frameMat);
       mu.position.set(cx + (hz ? t : 0), sill + gh/2, cz + (hz ? 0 : t)); mu.castShadow = true; archUp.add(mu); }
@@ -2408,6 +2510,10 @@ function applyLight(){
   scene.background = new THREE.Color(night ? 0x172239 : soft ? 0xe3e8ee : 0xeaf2fa);
   if (!night && !soft) scene.background.lerp(new THREE.Color(0xffce9c), warm);
   ground.material.color.set(night ? 0x434f66 : soft ? 0xe3e5e8 : 0xeeeae3);
+  const fill = night ? 0 : (soft ? 1.65 : 1.35 - .68*warm) * (indoors ? 1.35 : 1);
+  Object.values(floorMats).forEach(m => { m.lightMapIntensity = fill; });
+  glassMat.emissive.set(night ? 0x243756 : 0xc5e5ff);
+  glassMat.emissiveIntensity = night ? .18 : .15 + fill*.32;
   const lamps = night ? 1 : soft ? 0 : .35 * warm;
   lampG.children.forEach(o => {
     if (o.isPointLight) o.intensity = 5.4 * lamps;
@@ -2598,7 +2704,7 @@ function setMode(m){
     orbit.target.set(0, 0, 0); flyTo(isoWhole());
   }
   showLabels(opt.labels && m === 'orbit');
-  archUp.traverse(o => { if (o.userData.walkOnly) o.visible = m === 'walk'; });
+
 }
 function blocked(x, z, r = .22){
   for (const [x0, z0, x1, z1] of colliders) if (x > x0 - r && x < x1 + r && z > z0 - r && z < z1 + r) return true;
