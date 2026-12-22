@@ -2171,6 +2171,18 @@ function bedding(g,w,d,c) {
 }
 
 function buildFurniture(f){
+  if(f.craft&&window.studyBuilder){
+    const piece=window.studyBuilder(f);
+    if(piece){
+      piece.traverse(o=>{
+        if(o.isMesh&&o.material.isMeshStandardMaterial){
+          o.material.envMap=envTex;o.material.envMapIntensity=o.material.metalness>.3?.86:.19;
+        }
+      });
+      if(['lounge','parlor','console','marble'].includes(f.craft))piece.add(contactPatch(M(f.w),M(f.d)));
+      return piece;
+    }
+  }
   if(f.asset){const model=window.importStudio?.instance(f); if(model)return model;}
   const g = new THREE.Group(), w = M(f.w), d = M(f.d), c = f.color || '#ddd', bz = -d/2, R = rng(Math.round(f.w*7 + f.d*13 + f.cx + f.cy));
   switch (f.type){
@@ -2691,7 +2703,7 @@ function buildFurniture(f){
 
 /* ======================= Building ======================= */
 function clearGroup(g){ g.traverse(o => {
-  if(o.isMesh)for(const m of [].concat(o.material))if(m?.userData?.planPaint)m.dispose();
+  if(o.isMesh||o.isLine)for(const m of [].concat(o.material))if(m?.userData?.planPaint)m.dispose();
   if (o.geometry && !o.userData.studioShared) o.geometry.dispose(); if(o.isPointLight) o.dispose(); }); g.clear(); }
 function wallBox([x0, y0, x1, y1], yb, yt, m){
   if (yt - yb <= .001) return;
@@ -3354,7 +3366,8 @@ function makeInteriorPass(){
   }};
 }
 function renderFrame(){
-  if(!bedroomView || !enhanced) return renderer.render(scene,camera);
+  const study=state.study&&window.studyBuilder&&camera.position.y<2.45;
+  if((!bedroomView&&!study)||!enhanced||!renderer.capabilities.isWebGL2||!renderer.extensions.has('EXT_color_buffer_float'))return renderer.render(scene,camera);
   if(!interiorPass) interiorPass=makeInteriorPass();
   interiorPass.render();
 }
@@ -3435,7 +3448,16 @@ function designView(){
     return {id:f.id,part:hit.object.userData.planPart,name:hit.object.name||'Model surface'};
   }};
 }
-window.View3D = {designView,planImage,stopWalk:()=>setMode('orbit'),frame:()=>{fly=null;setPose(isoWhole())},assetsReady:()=>{renderFurn();if(active)sync(true)},enter, exit, relang, sync:() => sync(), shot, groundAt, flyToRoom:id => active && !anim && flyToRoom(id), walking:() => active && opt.mode === 'walk'};
+function studyPose([x,z,y,tx,tz,ty]){
+  if(!active||anim)return;
+  fly=null;
+  camera.fov=THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(2*Math.atan(Math.max(.56,.84/camera.aspect))),58,88);
+  camera.updateProjectionMatrix();
+  setPose(pose(new THREE.Vector3(wx(tx),ty/1000,wz(tz)),new THREE.Vector3(wx(x),y/1000,wz(z))));
+  orbit.update();showLabels(false);
+  $('#vDetail').hidden=!renderer.capabilities.isWebGL2||!renderer.extensions.has('EXT_color_buffer_float');
+}
+window.View3D = {studyPose,designView,planImage,stopWalk:()=>setMode('orbit'),frame:()=>{fly=null;setPose(isoWhole())},assetsReady:()=>{renderFurn();if(active)sync(true)},enter, exit, relang, sync:() => sync(), shot, groundAt, flyToRoom:id => active && !anim && flyToRoom(id), walking:() => active && opt.mode === 'walk'};
 
 /* Desktop app menu shortcuts (Ctrl+N/O/S/E) dispatched by the Electron main process */
 if (DSK && DSK.onMenu) DSK.onMenu(id => {

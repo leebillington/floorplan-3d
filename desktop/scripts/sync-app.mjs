@@ -16,7 +16,17 @@ const page=readFileSync(join(src,'floorplan.html'),'utf8');
 cpSync(join(src,'studio.js'),join(out,'studio.js'));
 cpSync(join(desktop,'src','models.js'),join(out,'models.js'));
 cpSync(join(desktop,'src','assistant.js'),join(out,'assistant.js'));
-writeFileSync(join(out,'index.html'),page.replace('if(window.importStudio && !DSK)', 'if(window.importStudio)').replace('</body>','<script type="module" src="./models.js"></script><script type="module" src="./assistant.js"></script></body>'));
+// Optional, user-provided room pack outside the repository. Never fetch reference images at runtime.
+const pack=process.env.FLOORPLAN_STUDY_DIR;
+let study='';
+if(pack){
+  const spec=JSON.parse(readFileSync(join(pack,'home.json'),'utf8'));
+  cpSync(join(pack,'surfaces'),join(out,'surfaces'),{recursive:true});
+  for(const file of ['craft.js','study.js','fit-study.mjs'])cpSync(join(desktop,'src',file),join(out,file));
+  writeFileSync(join(out,'local-study.js'),'window.localStudy='+JSON.stringify(spec)+';');
+  study='<script src="./local-study.js"></script><script type="module" src="./study.js"></script>';
+}
+writeFileSync(join(out,'index.html'),page.replace('if(window.importStudio && !DSK)', 'if(window.importStudio)').replace('</body>','<script type="module" src="./models.js"></script><script type="module" src="./assistant.js"></script>'+study+'</body>'));
 if (existsSync(join(src, 'vendor'))){
   cpSync(join(src, 'vendor'), join(out, 'vendor'), { recursive: true });
 } else {

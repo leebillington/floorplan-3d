@@ -231,3 +231,9 @@ Built with [Three.js](https://threejs.org/) (r160, vendored) and
 ## 📄 License
 
 Released under the [MIT License](LICENSE) — © 2026 Hazhir. Free to use, modify and share.
+
+### Local room studies
+
+A desktop build may include an optional calibrated living room study. Set the environment variable `FLOORPLAN_STUDY_DIR` to a private directory with `home.json` and a `surfaces` folder when running the desktop sync script. Use a clean output directory for distribution. Reference images become part of that local build. Keep the pack and its generated app out of public releases.
+
+A study records the model filename prefix, dimensions, placement bounds, hidden mesh identifiers, furniture tuples and three camera poses in millimetres. The local build exposes **Open living room study**. The first use creates a separate model, retaining other rooms from the parent. Subsequent uses reopen the saved version. **Reference** toggles a walkthrough still. These studies require authored geometry and local texture assets. Standard video matching does not generate them automatically. Older clients and exports opened without the pack show library stand-ins.

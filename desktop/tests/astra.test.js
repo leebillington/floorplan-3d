@@ -223,3 +223,21 @@ test('walkthrough picker blocks partial imports, then branches once with all six
   assert.equal(calls[1].input.photo.join(''),'123456');
   assert.equal(branches,1);
 });
+
+test('room study replaces only the calibrated zone in a copy',async()=>{
+  const {fitStudy}=await import('../src/fit-study.mjs');
+  const dimensions={w:9200,d:5100,cx:6000,cy:5300,height:2438,rot:0};
+  const home={name:'demo.glb',type:'model',asset:'demo',...dimensions};
+  const scene={furniture:[home,{type:'chair',cx:201,cy:300},{type:'bed',cx:801,cy:405}]};
+  const spec={dimensions,bounds:[100,200,500,600],match:'demo',hidden:[12],furniture:[
+    ['parlor','armchair','Chair',244,375,760,850,0,'#f3eee5',120,870]
+  ]};
+  const result=fitStudy(scene,spec);
+  assert.equal(home.hiddenParts,undefined);
+  assert.equal(scene.furniture[1].type,'chair');
+  assert.equal(result.furniture[0].hiddenParts[12],true);
+  assert.equal(result.furniture[1].type,'bed');
+  assert.equal(result.furniture[2].craft,'parlor');
+  home.rot=90;
+  assert.throws(()=>fitStudy(scene,spec),/calibrated/);
+});
