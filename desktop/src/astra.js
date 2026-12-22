@@ -36,8 +36,18 @@ function prepare(input){
   if(typeof input==='string')return input.trim()&&input.length<=24000?input:null;
   if(!input||typeof input.text!=='string'||input.text.length>24000||!input.text.trim())return null;
   const parts=[],labels=[];
-  for(const [key,label] of [['photo','Reference photos or sampled video frames, numbered in order'],['view','Current model view']]){
-    const url=input[key];
+  const refs=[];
+  if(Array.isArray(input.photo)){
+    if(!input.photo.length||input.photo.length>6||!Array.isArray(input.ranges)||input.ranges.length!==input.photo.length)return null;
+    let next=1;
+    for(const [i,url] of input.photo.entries()){
+      const range=input.ranges[i];
+      if(!Array.isArray(range)||range[0]!==next||!Number.isInteger(range[1])||range[1]<next||range[1]>=next+12||typeof url!=='string'||(input.photo.length>1&&url.length>1650000))return null;
+      refs.push([url,'Video '+(i+1)+' of '+input.photo.length+', frames '+next+'–'+range[1]]);
+      next=range[1]+1;
+    }
+  }else refs.push([input.photo,'Reference photos or sampled video frames, numbered in order']);
+  for(const [url,label] of [...refs,[input.view,'Current model view']]){
     if(url==null)continue;
     if(typeof url!=='string'||url.length>4500000||!/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+=*$/.test(url))return null;
     labels.push('Image '+(labels.length+1)+' — '+label);
@@ -79,7 +89,7 @@ function service(client){
       const s=await status();
       if(!s.sharing||!s.model)return {...s,error:'Check your connection and Astra access.'};
       controller.signal.throwIfAborted();
-      const result=await client.streamResponse({model:s.model,instructions:action==='design'?generation:instructions,input:request,signal:controller.signal});
+      const result=await client.streamResponse({model:s.model,instructions:(action==='design'?generation:instructions)+(Array.isArray(input?.photo)?' Review every numbered video sheet as evidence from one home before responding. Briefly account for each clip by number, including uncertain or overlapping views. Match doors, windows and furniture across clips. Do not assume consecutive clips are adjacent rooms. Merge duplicate views into a single set of changes and use the printed global frame numbers for art. Preserve ambiguous areas and report conflicts.':''),input:request,signal:controller.signal});
       if(!result.text?.trim())return {error:'No answer returned. Try a shorter question.'};
       return {text:result.text};
     }catch(e){

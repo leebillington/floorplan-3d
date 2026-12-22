@@ -172,3 +172,54 @@ test('desktop Create new model sends a design request and opens a branch',async(
   assert.ok(branched,nodes['#progress'].textContent);
   assert.equal(panel.open,false);
 });
+
+test('six video sheets and optional preview share one bounded request',async()=>{
+  const {run,calls}=fixture(),img='data:image/jpeg;base64,/9j/QQ==';
+  const input={text:'house',photo:Array(6).fill(img),view:img,ranges:Array.from({length:6},(_,i)=>[12*i+1,12*i+12])};
+  await run('design',input);
+  const parts=calls[0].input[0].content;
+  assert.equal(parts.length,8);
+  assert.match(parts[0].text,/Video 6 of 6, frames 61–72/);
+  assert.match(parts[0].text,/Image 7 — Current model view/);
+  for(const bad of [{photo:[...input.photo,img]},{ranges:input.ranges.slice(1)},{photo:[...input.photo.slice(1),null]}])
+    assert.ok((await run('design',{...input,...bad})).error);
+  assert.equal(calls.length,1);
+});
+test('walkthrough picker blocks partial imports, then branches once with all six clips',async()=>{
+  const calls=[],nodes={},frames=[];let launcher,branches=0,clip=0;
+  const panel={setAttribute(){},showModal(){this.open=true},close(){this.open=false},
+    querySelector(id){return nodes[id]??={value:'',children:[],append(b){this.children.push(b)},replaceChildren(){this.children=[]},removeAttribute(){}}}};
+  function createElement(tag){
+    if(tag==='dialog')return panel;
+    if(tag==='video')return {duration:36,videoWidth:1280,videoHeight:720,currentTime:0,
+      set src(s){if(s==='bad')this.onerror();else{clip=Number(s);this.onloadeddata()}},
+      set currentTime(t){this.t=t;this.onseeked()},get currentTime(){return this.t||0},load(){},removeAttribute(){}};
+    if(tag==='canvas')return {toDataURL:()=>String(clip),getContext:()=>({drawImage(s){if(s.videoWidth)this.t=s.t},
+      getImageData(){return {data:new Uint8Array(3072).fill(Math.floor(this.t/3)*18)}},
+      fillRect(){},fillText(s){frames.push(Number(s))}})};
+    return {style:{},setAttribute(){}};
+  }
+  const window={floorplanDesktop:{astra:async(action,input)=>{
+    calls.push({action,input});return action==='status'?{status:'connected',model:true}:{text:'spec'};
+  }},models:{design:async()=>({count:1,next:{}}),branch:async()=>{branches++}}};
+  require('node:vm').runInNewContext(require('node:fs').readFileSync(require.resolve('../src/assistant.js'),'utf8'),{
+    window,document:{createElement,body:{append(){}}},URL:{createObjectURL:f=>f.name,revokeObjectURL(){}},
+    setTimeout,clearTimeout,$:()=>({after:b=>{launcher=b}}),LIB:[],switching:false,state:{furniture:[]},ROOMS:[],
+    imperial:false,snap:()=>'{}',is3D:()=>true,toast(){}
+  });
+  nodes['#include'].checked=true;
+  launcher.onclick();await new Promise(resolve=>setImmediate(resolve));
+  const pick=names=>nodes['#photos'].onchange({target:{files:names.map(name=>({name,type:'video/mp4'}))}});
+  await pick(['1','2','bad','4','5','6']);
+  assert.match(nodes['#progress'].textContent,/Clip 3 of 6/);
+  assert.equal(nodes['#createModel'].disabled,true);
+  frames.length=0;
+  await pick(['1','2','3','4','5','6']);
+  assert.equal(nodes['#createModel'].disabled,false,nodes['#progress'].textContent);
+  assert.deepEqual(frames,Array.from({length:72},(_,i)=>i+1));
+  await nodes['#createModel'].onclick();
+  assert.equal(calls.length,2);
+  assert.equal(calls[1].action,'design');
+  assert.equal(calls[1].input.photo.join(''),'123456');
+  assert.equal(branches,1);
+});

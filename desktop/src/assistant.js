@@ -32,6 +32,7 @@ function mountAstra(){
   #astra .change i{display:inline-block;width:16px;height:16px;border-radius:50%;vertical-align:middle;margin:0 6px}
   #astra img{max-height:240px;width:100%;object-fit:contain;background:#eceee8;border-radius:9px;margin-top:8px}
   #astra #choose{width:100%;border:1px dashed #71998c;color:#20595a;background:#edf4f0;margin:0 0 8px;padding:16px;font-weight:600}
+  #astra #clips [aria-pressed=true]{background:#20595a;color:white}
   #astra figure{margin:6px 0 12px}
   #astra #changes{margin:14px 0} #astra #wallCheck{background:#f2eee5;padding:12px;border-radius:10px;margin:12px 0} #astra #wallCheck button{background:white} #astra img{cursor:crosshair}
   </style>
@@ -42,9 +43,9 @@ function mountAstra(){
   <p class="note">Uses your ChatGPT plan and its limits. No API key or automatic paid API fallback.</p>
   <section>
   <input type="file" hidden multiple id="photos" accept="image/jpeg,image/png,image/webp,image/heic,video/mp4,video/quicktime,video/webm">
-  <button id="choose">＋ Add room photos or video</button>
-  <div class="note">Choose, drop or paste up to 6 photos, or choose one video. Up to 12 distinct frames are selected. Audio stays local.</div>
-  <figure id="reference" hidden><img id="preview" alt="Images to send"><button id="remove">Remove reference</button></figure>
+  <button id="choose">＋ Add photos or walkthroughs</button>
+  <div class="note">Choose up to 6 videos together, or up to 6 photos. Each video contributes up to 12 views to one model. Audio and filenames stay local.</div>
+  <figure id="reference" hidden><div id="coverage" class="note"></div><div id="clips" class="row"></div><img id="preview" alt="Images to send"><button id="remove">Remove reference</button></figure>
   <div id="wallCheck" hidden class="note"><b>Check wall height</b><p id="measured"></p>
   <label>Known wall height <input type="number" min="1" step="any" id="heightInput" style="width:80px"> <span id="hUnits"></span></label>
   <button id="correct">Adjust height only</button></div>
@@ -68,7 +69,7 @@ function mountAstra(){
   let busy=false,session={},snapshot,items;
   let media=null,view=null,parts=[],serial=0,reading=false,base,planned=[];
   const catalog=LIB.flatMap(g=>g.items);
-  let originals=[];
+  let originals=[],sources=[],failed=false;
   const defaults='Match the real room in these references. Include furniture, wall finishes, flooring, rugs, curtains and art. Leave out clutter.';
   const canvas=(w,h)=>Object.assign(document.createElement('canvas'),{width:w,height:h});
   function raster(src,limit){
@@ -85,13 +86,13 @@ function mountAstra(){
       node['on'+event]=()=>end(true);node.onerror=()=>end(false);
     });
   }
-  async function frames(files,token){
+  async function frames(files,token,start=0,prefix=""){
     const result=[];
     if(!files.length||files.length>6)throw Error('Select 1–6 photos or one video.');
     for(const file of files){
       const video=file.type.startsWith('video/')||/\.(mov|mp4|webm|m4v)$/i.test(file.name);
       if(video&&files.length>1)throw Error('Choose one video by itself.');
-      if(file.size>(video?600:40)*1024*1024)throw Error('Use photos under 40 MB or a video under 600 MB.');
+      if(!video&&file.size>40*1024*1024)throw Error('Use photos under 40 MB.');
       const url=URL.createObjectURL(file),src=video?document.createElement('video'):new Image();
       try{
         if(!video){
@@ -109,9 +110,9 @@ function mountAstra(){
             let best=null;
             for(let j=0;j<3;j++){
               if(token!==serial)return;
-              el('progress').textContent='Scanning video · '+(i+1)+' of '+windows;
+              el('progress').textContent=prefix+'Scanning video · '+(i+1)+' of '+windows;
               const t=src.duration*(i+(j+.5)/3)/windows;
-              if(Math.abs(t-src.currentTime)>.002){const seek=waitFor(src,'seeked');src.currentTime=t;await seek}
+              if(Math.abs(t-src.currentTime)>.002){const seek=waitFor(src,'seeked');src.currentTime=t;await seek;if(token!==serial)return}
               const ctx=canvas(32,24).getContext('2d');ctx.drawImage(src,0,0,32,24);
               const bytes=ctx.getImageData(0,0,32,24).data;
               let sharp=0,diff=0,light=0;
@@ -121,7 +122,7 @@ function mountAstra(){
                 if(last)diff+=Math.abs(y-last[k+1]);
               }
               const score=sharp/768+Math.min(diff/768,60)*.35-Math.abs(light/768-123)*.045;
-              if(!best||score>best.score)best={score,diff:diff/768,bytes,frame:raster(src,1200)};
+              if(!best||score>best.score)best={score,diff:diff/768,bytes,frame:raster(src,prefix?900:1200)};
             }
             if(!last||best.diff>9){result.push(best.frame);last=best.bytes}
           }
@@ -129,8 +130,8 @@ function mountAstra(){
       }finally{if(video){src.removeAttribute('src');src.load()}URL.revokeObjectURL(url)}
     }
     if(token!==serial)return;
-    originals=result;
-    if(result.length===1)return result[0];
+    originals.push(...result);
+    if(!prefix&&result.length===1)return result[0];
     const cols=result.length>9?4:result.length>4?3:2,rows=Math.ceil(result.length/cols),w=cols===4?690:cols===3?810:920,h=720;
     const page=canvas(cols*w,rows*h),ctx=page.getContext('2d');
     ctx.fillStyle='#252728';ctx.fillRect(0,0,page.width,page.height);
@@ -138,7 +139,7 @@ function mountAstra(){
       const x=i%cols*w,y=Math.floor(i/cols)*h,k=Math.min((w-8)/c.width,(h-8)/c.height);
       ctx.drawImage(c,x+(w-c.width*k)/2,y+(h-c.height*k)/2,c.width*k,c.height*k);
       ctx.fillStyle='#112c2b';ctx.fillRect(x+12,y+12,46,44);
-      ctx.fillStyle='white';ctx.font='bold 26px system-ui';ctx.fillText(String(i+1),x+26,y+43);
+      ctx.fillStyle='white';ctx.font='bold 26px system-ui';ctx.fillText(String(start+i+1),x+18,y+43);
     });
     return page;
   }
@@ -146,7 +147,8 @@ function mountAstra(){
     planned=[];el('changes').replaceChildren();el('apply').hidden=true;el('reply').textContent='';
   }
   function remove(){
-    ++serial;reading=false;media=null;originals=[];
+    ++serial;failed=false;reading=false;media=null;originals=[];sources=[];
+    el('clips').replaceChildren();el('coverage').textContent='';
     if(el('question').value===defaults)el('question').value='';clearReview();
     el('photos').value='';el('preview').removeAttribute('src');el('reference').hidden=true;
     el('progress').textContent='';update();
@@ -156,17 +158,47 @@ function mountAstra(){
     const list=Array.from(files);remove();const token=serial;reading=true;update();
     el('progress').textContent='Preparing images on this Mac…';
     try{
-      const sheet=await frames(list,token);if(token!==serial)return;
-      media=sheet.toDataURL('image/jpeg',.84);
-      if(media.length>4500000)media=raster(sheet,1440).toDataURL('image/jpeg',.76);
-      el('preview').src=media;el('reference').hidden=false;
+      if(list.length>6)throw Error('Choose up to six videos or six photos together.');
+      const videos=list.filter(f=>f.type.startsWith('video/')||/\.(mov|mp4|webm|m4v)$/i.test(f.name));
+      if(videos.length&&videos.length!==list.length)throw Error('Choose videos or photos separately.');
+      const groups=videos.length?list.map(f=>[f]):[list],pages=[],records=[];
+      for(const [i,group] of groups.entries()){
+        const start=originals.length,prefix=videos.length?'Clip '+(i+1)+' of '+groups.length+' · ':'';
+        try{
+          const sheet=await frames(group,token,start,prefix);
+          if(token!==serial)return;
+          if(!sheet||originals.length===start)throw Error('No readable frames.');
+          const max=groups.length>1?1650000:4500000;
+          let url=sheet.toDataURL('image/jpeg',.84);
+          if(url.length>max)url=raster(sheet,1700).toDataURL('image/jpeg',.75);
+          if(url.length>max)url=raster(sheet,1152).toDataURL('image/jpeg',.65);
+          if(url.length>max)throw Error('Image too large.');
+          pages.push(url);
+          if(videos.length)records.push({name:group[0].name,start:start+1,end:originals.length});
+        }catch(err){throw Error(prefix+(videos.length?group[0].name+' · ':'')+err.message)}
+      }
+      sources=records;
+      media=videos.length?pages:pages[0];
+      el('coverage').textContent=videos.length?records.length+' of '+list.length+' videos ready · '+originals.length+' views · One model':'';
+      const select=i=>{
+        el('preview').src=pages[i];
+        for(const [j,b] of Array.from(el('clips').children).entries())b.setAttribute('aria-pressed',String(i===j));
+        el('preview').alt=records[i]?.name||'Reference photos';
+      };
+      records.forEach((r,i)=>{
+        const b=document.createElement('button');
+        b.textContent=(i+1)+' · '+r.name+' · '+(r.end-r.start+1)+' views';
+        b.style.cssText='max-width:100%;overflow-wrap:anywhere;font-size:12px';
+        b.onclick=()=>select(i);el('clips').append(b);
+      });
+      select(0);el('reference').hidden=false;
       if(!el('question').value.trim())el('question').value=defaults;
       el('progress').textContent='Review the images before sending.';
-    }catch(e){if(token===serial)el('progress').textContent='Could not prepare the reference. '+e.message}
+    }catch(e){if(token===serial){originals=[];media=null;sources=[];failed=true;el('progress').textContent='No references attached. '+e.message}}
     finally{if(token===serial){reading=false;update()}}
   }
   el('photos').onchange=e=>attach(e.target.files);
-  el('choose').onclick=()=>el('photos').click();
+  el('choose').onclick=()=>{el('photos').value='';el('photos').click()};
   el('remove').onclick=remove;
   panel.ondragover=e=>{e.stopPropagation();e.preventDefault()};
   panel.ondrop=e=>{e.stopPropagation();e.preventDefault();attach(e.dataTransfer.files)};
@@ -243,12 +275,12 @@ function mountAstra(){
     for(const id of ['choose','photos','remove','sendview'])el(id).disabled=busy;
     el('apply').disabled=busy||!planned.some(c=>c.check.checked);
     el('ask').textContent='Ask only';
-    el('createModel').textContent=media?'Match room in new model':'Create new model';
+    el('createModel').textContent=sources.length>1?'Match '+sources.length+' videos in one model':media?'Match room in new model':'Create new model';
     el('sample').hidden=!media||!view?.pick;
     el('paintPart').disabled=!targetPart||busy;
     el('correct').disabled=busy;
     el('current').hidden=!el('sendview').checked&&!view?.pick;
-    el('ask').disabled=busy||reading||!session.model||!el('question').value.trim();
+    el('ask').disabled=busy||reading||failed||!session.model||!el('question').value.trim();
     el('createModel').disabled=el('ask').disabled||!el('include').checked;
     el('cancel').hidden=!busy;
   }
@@ -320,7 +352,7 @@ function mountAstra(){
     panel.close();toast('Room updated · Undo restores the previous scene');
   };
   async function run(action){
-    if(busy)return;
+    if(busy||((action==='ask'||action==='design')&&(reading||failed)))return;
     const creating=action==='design',asking=creating||action==='ask',token=serial;
     busy=true;clearReview();
     el('apply').hidden=true;
@@ -332,7 +364,7 @@ function mountAstra(){
       const allowWalls=!media&&/\b(?:move|shift|relocate|reposition|rethink|reconfigure)\b[^.!?]{0,48}\b(?:walls?|partitions?)\b/i.test(question)&&!/(?:don't|do not|never|without|no |avoid|keep)[^.!?]{0,65}(?:wall|partition)/i.test(question);
       const input=asking?question+(creating?'\nConcept wall offsets '+(allowWalls?'enabled':'disabled'):'')+(el('include').checked?'\n\nScene data\n'+el('summary').textContent:''):undefined;
       const data=asking&&(media||el('sendview').checked)
-        ?{text:input,photo:media,view:el('sendview').checked?await currentImage():null}:input;
+        ?{text:input,photo:media,ranges:sources.map(r=>[r.start,r.end]),view:el('sendview').checked?await currentImage():null}:input;
       if(!panel.open&&asking)return;
       const result=await call(action,data);
       if(asking&&(!panel.open||token!==serial))return;
@@ -345,6 +377,7 @@ function mountAstra(){
         if(!panel.open||token!==serial)return;
         if(!made.count){el('reply').textContent=made.report;el('progress').textContent='No supported changes found. Your model is unchanged.';return}
         const title=made.title||(media?'Video match':question.slice(0,36));
+        if(sources.length)made.report='References sent · '+sources.length+' videos · '+originals.length+' views\n'+sources.map((r,i)=>'Clip '+(i+1)+' · frames '+r.start+'–'+r.end).join('\n')+'\n\n'+made.report;
         await window.models.branch(made.next,{title,question,report:made.report,count:made.count},snapshot);
         panel.close();
         if(!is3D())await setView('3d');
