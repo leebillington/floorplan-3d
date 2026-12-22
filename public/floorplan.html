@@ -967,6 +967,7 @@ function renderSel(){
 }
 
 function renderAll(){
+  window.models?.refresh();
   syncLayout(); window.importStudio?.overlay();
   renderGrid(); renderRooms(); renderFurn(); renderWalls(); renderLabels(); renderMeasure(); renderSel(); renderPanel(); updateHeader();
   window.View3D?.sync();
@@ -2173,6 +2174,36 @@ function buildFurniture(f){
   if(f.asset){const model=window.importStudio?.instance(f); if(model)return model;}
   const g = new THREE.Group(), w = M(f.w), d = M(f.d), c = f.color || '#ddd', bz = -d/2, R = rng(Math.round(f.w*7 + f.d*13 + f.cx + f.cy));
   switch (f.type){
+    case 'curtains': {
+      const h=M(f.height||2250);
+      const rod=box(w+.08,.028,.03,blackMetal(),0,h,0);g.add(rod);
+      const cloth=fabric(c).clone();cloth.side=THREE.DoubleSide;cloth.userData.planPaint=true;
+      for(const side of [-1,1]){
+        const width=w*.245,center=side*(w-width)/2;
+        const drape=textile(64,24,(u,t)=>{
+          const a=u*15.7+Math.sin(t*3)*.4;
+          return [center+u*width*.5*(1-t*.14),t*h+.012*(1-t)*Math.sin(a),Math.sin(a)*.043+.026*Math.cos(t*5+u)];
+        },cloth);g.add(drape);
+      }
+      break;
+    }
+    case 'art': {
+      const h=M(f.height||650);
+      g.add(box(w,h,.04,woodM('#423124')),box(w*.94,h*.94,.01,'#f0e7d6',0,h*.03,.024),
+        box(w*.79,h*.79,.008,c,0,h*.105,.034));
+      const sun=mesh(new THREE.CircleGeometry(Math.min(w,h)*.19,44),mat(f.accent||'#daaa6a'));
+      sun.position.set(-w*.11,h*.59,.04);g.add(sun);
+      for(let i=0;i<4;i++)g.add(box(w*.79,h*.07,.006,mat(darker(c,.54+i*.1)),0,h*(.11+i*.07),.042));
+      break;
+    }
+    case 'floorZone': {
+      const m=new THREE.MeshStandardMaterial({color:c,map:window.importStudio.pattern(f.kind),roughness:.72});
+      m.userData.planPaint=true;
+      const patch=box(w,.003,d,m);patch.castShadow=false;
+      const uv=patch.geometry.attributes.uv;
+      for(let i=0;i<uv.count;i++)uv.setXY(i,uv.getX(i)*w/2.4,uv.getY(i)*d/2.4);
+      g.add(patch);break;
+    }
     case 'bed': bedding(g,w,d,c); break;
     case 'sofa': case 'armchair': {
       const fab = fabric(c), dk = fabric(darker(c, .88)), a = Math.min(.18, w*.14), n = f.type === 'armchair' ? 1 : (w > 2.2 ? 3 : 2), cw = (w - 2*a)/n, bd = Math.min(.2, d*.24), lh = .12, sd = d - bd - .02;
@@ -2334,6 +2365,21 @@ function buildFurniture(f){
       break;
     }
     case 'rug':
+      if(f.accent&&w>.4&&d>.4){
+        const rug=box(w,.012,d,fabric(c));rug.castShadow=false;g.add(rug);
+        for(const side of [-1,1]){
+          g.add(box(w-.1,.002,.045,fabric(f.accent),0,.013,side*(d/2-.075)));
+          g.add(box(.045,.002,d-.12,fabric(f.accent),side*(w/2-.075),.013));
+        }
+        if(f.motif==='geometric'){
+          for(let x=-2;x<=2;x++)for(let z=-2;z<=2;z++){
+            const a=Math.min(w,d)*.071;
+            const diamond=box(a,.002,a,fabric(f.accent),x*w*.145,.014,z*d*.145);
+            diamond.rotation.y=Math.PI/4;diamond.castShadow=false;g.add(diamond);
+          }
+        }
+        break;
+      }
       [[w, d, .01, c, 0], [w - .16, d - .16, .002, darker(c, .82), .01], [w - .26, d - .26, .002, lighter(c, .12), .0115]].forEach(([a, b, h, cc, y]) => {
         const r = box(a, h, b, mat(cc, {roughness:1}), 0, y + .002); r.castShadow = false; g.add(r);
       });
@@ -2636,8 +2682,8 @@ function buildFurniture(f){
     }
     default: g.add(box(w, .8, d, c));
   }
-  if (!['rug','baycushion','acwall','waterheater','tv'].includes(f.type)) g.add(contactPatch(w,d));
-  g.position.set(wx(f.cx), 0, wz(f.cy));
+  if (!['curtains','art','floorZone','rug','baycushion','acwall','waterheater','tv'].includes(f.type)) g.add(contactPatch(w,d));
+  g.position.set(wx(f.cx), M(f.lift||0), wz(f.cy));
   g.rotation.y = -f.rot * Math.PI/180;       // plan clockwise rotation → negative rotation around the Y axis
   g.userData.fid = f.id;
   return g;
@@ -2645,7 +2691,7 @@ function buildFurniture(f){
 
 /* ======================= Building ======================= */
 function clearGroup(g){ g.traverse(o => {
-  if(o.isMesh&&o.userData.studioShared)for(const m of [].concat(o.material))if(m?.userData?.planPaint)m.dispose();
+  if(o.isMesh)for(const m of [].concat(o.material))if(m?.userData?.planPaint)m.dispose();
   if (o.geometry && !o.userData.studioShared) o.geometry.dispose(); if(o.isPointLight) o.dispose(); }); g.clear(); }
 function wallBox([x0, y0, x1, y1], yb, yt, m){
   if (yt - yb <= .001) return;
@@ -2672,7 +2718,10 @@ function buildArch(){
   clearGroup(archFloor); clearGroup(archUp); lampG.clear(); doors.length = 0; colliders = [];
   const top = opt.cut;
   ROOMS.forEach(r => {
-    const base = floorMat(state.rooms[r.id].mat), m=window.importStudio?.floor(r.id,base)||base, bay = r.counted === false;
+    const base = floorMat(state.rooms[r.id].mat);let m=window.importStudio?.floor(r.id,base)||base, bay = r.counted === false;
+    if(/^#[0-9a-f]{6}$/i.test(state.rooms[r.id].tint||'')&&!state.rooms[r.id].surface){
+      const tinted=m.clone();tinted.color.set(state.rooms[r.id].tint);tinted.userData.planPaint=true;m=tinted;
+    }
     const geo = bay ? new THREE.ExtrudeGeometry(shapeOf(r.poly), {depth:.45, bevelEnabled:false}) : new THREE.ShapeGeometry(shapeOf(r.poly));
     geo.rotateX(-Math.PI/2);
     mapPlanUV(geo);
@@ -3335,7 +3384,7 @@ function relang(){ syncWalkTexts(); if (inited) buildLabels(); }
 // Render the local scene once in X/Z, independent of the perspective camera.
 let planCache;
 function planImage(f){
-  const key=JSON.stringify([f.asset,f.axis,f.w,f.d,f.height,f.finishes,f.offsets]);
+  const key=JSON.stringify([f.asset,f.axis,f.w,f.d,f.height,f.finishes,f.offsets,f.hiddenParts,f.cleanView]);
   if(planCache?.key===key)return planCache.url;
   let engine;
   try{
@@ -3396,5 +3445,5 @@ if (DSK && DSK.onMenu) DSK.onMenu(id => {
   else if (id === 'new') $('#reset').click();
 });
 </script>
-<script type="module" src="./studio.js?v=4"></script></body>
+<script type="module" src="./studio.js?v=5"></script></body>
 </html>

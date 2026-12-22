@@ -43,13 +43,13 @@ function mountAstra(){
   <section>
   <input type="file" hidden multiple id="photos" accept="image/jpeg,image/png,image/webp,image/heic,video/mp4,video/quicktime,video/webm">
   <button id="choose">＋ Add room photos or video</button>
-  <div class="note">Choose, drop or paste up to 6 photos, or choose one video. Only six frames are sampled. Audio stays local.</div>
+  <div class="note">Choose, drop or paste up to 6 photos, or choose one video. Up to 12 distinct frames are selected. Audio stays local.</div>
   <figure id="reference" hidden><img id="preview" alt="Images to send"><button id="remove">Remove reference</button></figure>
   <div id="wallCheck" hidden class="note"><b>Check wall height</b><p id="measured"></p>
   <label>Known wall height <input type="number" min="1" step="any" id="heightInput" style="width:80px"> <span id="hUnits"></span></label>
   <button id="correct">Adjust height only</button></div>
-  <label for="question"><b>Design question</b></label>
-  <textarea id="question" rows="3" maxlength="4000" placeholder="What measurements would help me plan a guest room and gym?"></textarea>
+  <label for="question"><b>What should change?</b></label>
+  <textarea id="question" rows="3" maxlength="4000" placeholder="Try mid-century modern in the living room. Keep my piano and the windows."></textarea>
   <label><input type="checkbox" id="include" checked> Include scene summary</label>
   <div id="compare" hidden><label><input type="checkbox" id="sendview"> Send model view to Astra</label><img hidden id="current" alt="Local model preview"></div>
   <div id="sample" hidden class="note">Click the reference image to sample a color and the 3D preview to choose a part. This works locally.
@@ -57,8 +57,8 @@ function mountAstra(){
     <button id="paintPart" disabled>Choose a surface</button></div>
   </div>
   <details><summary>Review scene data</summary><pre id="summary"></pre></details>
-  <p class="note">Ask Astra sends your question, attached images and checked scene details to OpenAI. The full model and video stay local. Review for personal details before sending.</p>
-  <div class="row"><button class="action" id="ask" disabled>Ask Astra</button><button id="cancel" hidden>Cancel</button></div>
+  <p class="note">Create new model applies supported edits to a separate copy. Open Models to switch back. Either action sends your question, attached images and checked scene details to OpenAI. The full model and video stay local. Review for personal details before sending.</p>
+  <div class="row"><button class="action" id="createModel" disabled>Create new model</button><button id="ask" disabled>Ask only</button><button id="cancel" hidden>Cancel</button></div>
   <p id="progress" role="status"></p>
   <output id="reply"></output>
   <div id="changes"></div><button class="action" id="apply" hidden>Apply selected changes</button>
@@ -68,7 +68,8 @@ function mountAstra(){
   let busy=false,session={},snapshot,items;
   let media=null,view=null,parts=[],serial=0,reading=false,base,planned=[];
   const catalog=LIB.flatMap(g=>g.items);
-  const defaults='Compare these references to my model. Check for inconsistencies and propose layout, furniture and finish updates.';
+  let originals=[];
+  const defaults='Match the real room in these references. Include furniture, wall finishes, flooring, rugs, curtains and art. Leave out clutter.';
   const canvas=(w,h)=>Object.assign(document.createElement('canvas'),{width:w,height:h});
   function raster(src,limit){
     const w=src.videoWidth||src.naturalWidth||src.width,h=src.videoHeight||src.naturalHeight||src.height;
@@ -100,16 +101,37 @@ function mountAstra(){
           src.muted=true;src.preload='auto';
           const ready=waitFor(src,'loadeddata');src.src=url;await ready;
           if(!Number.isFinite(src.duration)||src.duration<=0)throw Error('Video duration unavailable.');
-          for(let i=0;i<6;i++){
-            if(token!==serial)return;
-            const seek=waitFor(src,'seeked');src.currentTime=src.duration*(i+.5)/6;await seek;
-            result.push(raster(src,980));
+          // Keep one clear, distinct view per time window. Compare low-res
+          // signatures to avoid wasting the image budget on stationary footage.
+          let last;
+          const windows=Math.min(12,Math.max(2,Math.ceil(src.duration/1.8)));
+          for(let i=0;i<windows;i++){
+            let best=null;
+            for(let j=0;j<3;j++){
+              if(token!==serial)return;
+              el('progress').textContent='Scanning video · '+(i+1)+' of '+windows;
+              const t=src.duration*(i+(j+.5)/3)/windows;
+              if(Math.abs(t-src.currentTime)>.002){const seek=waitFor(src,'seeked');src.currentTime=t;await seek}
+              const ctx=canvas(32,24).getContext('2d');ctx.drawImage(src,0,0,32,24);
+              const bytes=ctx.getImageData(0,0,32,24).data;
+              let sharp=0,diff=0,light=0;
+              for(let k=0;k<bytes.length;k+=4){
+                const y=bytes[k+1];light+=y;
+                if(k%128)sharp+=Math.abs(y-bytes[k-3]);
+                if(last)diff+=Math.abs(y-last[k+1]);
+              }
+              const score=sharp/768+Math.min(diff/768,60)*.35-Math.abs(light/768-123)*.045;
+              if(!best||score>best.score)best={score,diff:diff/768,bytes,frame:raster(src,1200)};
+            }
+            if(!last||best.diff>9){result.push(best.frame);last=best.bytes}
           }
         }
       }finally{if(video){src.removeAttribute('src');src.load()}URL.revokeObjectURL(url)}
     }
+    if(token!==serial)return;
+    originals=result;
     if(result.length===1)return result[0];
-    const cols=result.length>4?3:2,rows=Math.ceil(result.length/cols),w=cols===3?760:920,h=700;
+    const cols=result.length>9?4:result.length>4?3:2,rows=Math.ceil(result.length/cols),w=cols===4?690:cols===3?810:920,h=720;
     const page=canvas(cols*w,rows*h),ctx=page.getContext('2d');
     ctx.fillStyle='#252728';ctx.fillRect(0,0,page.width,page.height);
     result.forEach((c,i)=>{
@@ -124,7 +146,8 @@ function mountAstra(){
     planned=[];el('changes').replaceChildren();el('apply').hidden=true;el('reply').textContent='';
   }
   function remove(){
-    ++serial;reading=false;media=null;clearReview();
+    ++serial;reading=false;media=null;originals=[];
+    if(el('question').value===defaults)el('question').value='';clearReview();
     el('photos').value='';el('preview').removeAttribute('src');el('reference').hidden=true;
     el('progress').textContent='';update();
   }
@@ -198,8 +221,9 @@ function mountAstra(){
     }
     items=state.furniture.filter(f=>f!==base).slice(0,80);
     const lines=['All coordinates in mm, x right, y down. Answer in '+(imperial?'feet and inches':'metric units')+'.'];
+    if(state.variant?.history?.length)lines.push('Prior requests for context only: '+state.variant.history.join(' / ').slice(-850));
     if(base)lines.push('Import bounds including annotations W/D/H '+[base.w,base.d,base.height].map(Math.round).join('/')+' mm. Part dimensions are axis-aligned bounding boxes, not exact room sizes.');
-    else ROOMS.forEach((r,i)=>lines.push('Room '+(i+1)+' '+String(state.rooms[r.id]?.name||'').slice(0,60)+' polygon '+JSON.stringify(r.poly)));
+    else ROOMS.forEach((r,i)=>lines.push('Room R'+(i+1)+' '+String(state.rooms[r.id]?.name||'').slice(0,60)+' polygon '+JSON.stringify(r.poly)));
     lines.push('Available add types: '+[...new Set(catalog.map(a=>a[0]))].join(', '));
     lines.push('ID type x y width depth height color finish room. * movable');
     items.forEach((f,i)=>lines.push(['F'+(i+1)+'*',f.type,Math.round(f.cx),Math.round(f.cy),Math.round(f.w),Math.round(f.d),f.height||'?',f.color].join(' ')));
@@ -218,12 +242,14 @@ function mountAstra(){
     for(const id of ['connect','retry','disconnect','question','include','apply'])el(id).disabled=busy;
     for(const id of ['choose','photos','remove','sendview'])el(id).disabled=busy;
     el('apply').disabled=busy||!planned.some(c=>c.check.checked);
-    el('ask').textContent=media?'Compare & suggest changes':'Ask Astra';
+    el('ask').textContent='Ask only';
+    el('createModel').textContent=media?'Match room in new model':'Create new model';
     el('sample').hidden=!media||!view?.pick;
     el('paintPart').disabled=!targetPart||busy;
     el('correct').disabled=busy;
     el('current').hidden=!el('sendview').checked&&!view?.pick;
     el('ask').disabled=busy||reading||!session.model||!el('question').value.trim();
+    el('createModel').disabled=el('ask').disabled||!el('include').checked;
     el('cancel').hidden=!busy;
   }
   function validateChange(a){
@@ -295,22 +321,36 @@ function mountAstra(){
   };
   async function run(action){
     if(busy)return;
+    const creating=action==='design',asking=creating||action==='ask',token=serial;
     busy=true;clearReview();
     el('apply').hidden=true;
     el('reply').textContent='';
-    el('progress').textContent=action==='ask'?'Thinking…':action==='signin'?'Continue in your browser…':'Checking connection…';
+    el('progress').textContent=creating?'Building a separate model…':action==='ask'?'Thinking…':action==='signin'?'Continue in your browser…':'Checking connection…';
     update();
     try{
-      const input=action==='ask'?el('question').value+(el('include').checked?'\n\nScene data\n'+el('summary').textContent:''):undefined;
-      const data=action==='ask'&&(media||el('sendview').checked)
+      const question=el('question').value;
+      const allowWalls=!media&&/\b(?:move|shift|relocate|reposition|rethink|reconfigure)\b[^.!?]{0,48}\b(?:walls?|partitions?)\b/i.test(question)&&!/(?:don't|do not|never|without|no |avoid|keep)[^.!?]{0,65}(?:wall|partition)/i.test(question);
+      const input=asking?question+(creating?'\nConcept wall offsets '+(allowWalls?'enabled':'disabled'):'')+(el('include').checked?'\n\nScene data\n'+el('summary').textContent:''):undefined;
+      const data=asking&&(media||el('sendview').checked)
         ?{text:input,photo:media,view:el('sendview').checked?await currentImage():null}:input;
-      if(!panel.open&&action==='ask')return;
+      if(!panel.open&&asking)return;
       const result=await call(action,data);
+      if(asking&&(!panel.open||token!==serial))return;
       if(result.status)session=result;
       else if(result.error&&action!=='ask')session={};
       el('progress').textContent=result.error||'';
-      if(result.text){el('reply').textContent=result.text;proposal(result.text)}
-    }catch{session={};el('progress').textContent='Connection interrupted. Try Refresh.'}
+      if(result.text&&creating){
+        if(snapshot!==snap()){el('progress').textContent='Scene changed. Reopen Astra.';return}
+        const made=await window.models.design(result.text,JSON.parse(snapshot),parts,catalog,ROOMS,originals,allowWalls,window.importStudio);
+        if(!panel.open||token!==serial)return;
+        if(!made.count){el('reply').textContent=made.report;el('progress').textContent='No supported changes found. Your model is unchanged.';return}
+        const title=made.title||(media?'Video match':question.slice(0,36));
+        await window.models.branch(made.next,{title,question,report:made.report,count:made.count},snapshot);
+        panel.close();
+        if(!is3D())await setView('3d');
+        toast(title+' · '+made.count+' changes · See Models for details');
+      }else if(result.text){el('reply').textContent=result.text;proposal(result.text)}
+    }catch(err){el('progress').textContent=err.name==='QuotaExceededError'?'Local model storage full. Export your scene before continuing.':creating?'Could not complete this model. '+err.message:'Connection interrupted. Try Refresh.'}
     finally{busy=false;update()}
   }
   launcher.onclick=()=>{
@@ -330,6 +370,6 @@ function mountAstra(){
   el('question').oninput=el('include').onchange=el('sendview').onchange=()=>{
     el('current').hidden=!el('sendview').checked;clearReview();update()
   };
-  for(const [id,action] of Object.entries({retry:'status',connect:'signin',disconnect:'disconnect',ask:'ask'}))
+  for(const [id,action] of Object.entries({retry:'status',connect:'signin',disconnect:'disconnect',ask:'ask',createModel:'design'}))
     el(id).onclick=()=>run(action);
 }

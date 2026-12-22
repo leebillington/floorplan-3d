@@ -76,7 +76,72 @@ function texture(a){
   if(!a.tex){a.tex=new THREE.CanvasTexture(a.c);a.tex.colorSpace=THREE.SRGBColorSpace;a.tex.wrapS=a.tex.wrapT=THREE.RepeatWrapping}
   return a.tex;
 }
-function instance(f){
+// Tiled surface patterns for imported and native objects.
+const patternCache=new Map();
+function pattern(kind){
+  if(patternCache.has(kind))return patternCache.get(kind);
+  const canvas=document.createElement('canvas');canvas.width=canvas.height=512;
+  const ctx=canvas.getContext('2d');let seed=183;
+  const rand=()=>((seed=seed*16807%2147483647)/2147483647);
+  const gray=v=>'rgb('+v+','+v+','+v+')';
+  ctx.fillStyle='#eee';ctx.fillRect(0,0,512,512);
+  if(kind==='wood'||kind==='plank'){
+    for(let row=0;row<12;row++){
+      const h=512/12,y=h*row,offset=-(row%3)*128;
+      for(let x=offset;x<512;x+=512){
+        ctx.fillStyle=gray(216+Math.floor(rand()*35));ctx.fillRect(x,y,512,h);
+        ctx.strokeStyle='#999';ctx.lineWidth=1.2;ctx.strokeRect(x,y,512,h);
+        ctx.strokeStyle='rgba(74,55,39,.14)';ctx.lineWidth=.8;
+        for(let i=0;i<24;i++){
+          let b=y+3+rand()*(h-6);ctx.beginPath();ctx.moveTo(x,b);ctx.bezierCurveTo(x+130,b+rand()*7-4,x+320,b+rand()*8-4,x+511,b);ctx.stroke()
+        }
+      }
+    }
+  }else if(kind==='tile'||kind==='stone'){
+    ctx.fillStyle='#a49e92';ctx.fillRect(0,0,512,512);
+    for(let x=0;x<512;x+=128)for(let y=0;y<512;y+=128){
+      ctx.fillStyle=gray(227+Math.floor(rand()*26));ctx.fillRect(x+1,y+1,126,126);
+    }
+    if(kind==='stone')for(let i=0;i<35;i++){
+      const x=rand()*512;ctx.strokeStyle='rgba(90,90,85,.13)';ctx.beginPath();ctx.moveTo(x,0);
+      ctx.bezierCurveTo(x-100,210,x+160,350,x+45,512);ctx.stroke();
+    }
+  }else{
+    for(let i=0;i<512;i+=3){
+      ctx.fillStyle='rgba(45,45,45,.1)';ctx.fillRect(0,i,512,1);ctx.fillRect(i,0,1,512);
+    }
+  }
+  const pixels=ctx.getImageData(0,0,512,512);
+  for(let i=0;i<pixels.data.length;i+=4){
+    const d=(rand()-.5)*(kind==='carpet'?90:16);for(let j=0;j<3;j++)pixels.data[i+j]+=d;
+  }
+  ctx.putImageData(pixels,0,0);
+  const map=new THREE.CanvasTexture(canvas);map.colorSpace=THREE.SRGBColorSpace;
+  map.wrapS=map.wrapT=THREE.RepeatWrapping;map.anisotropy=4;
+  patternCache.set(kind,map);return map;
+}
+function dressMesh(mesh,finish){
+  if(!['plank','tile','stone','carpet','fabric','wood','leather'].includes(finish.kind))return;
+  const geo=mesh.geometry.clone(),attr=geo.attributes.position,uv=new Float32Array(attr.count*2);
+  const p=new THREE.Vector3(),scale=finish.kind==='fabric'?.65:2.4;
+  geo.computeBoundingBox();
+  const size=geo.boundingBox.getSize(new THREE.Vector3()).multiply(mesh.getWorldScale(new THREE.Vector3()));
+  const floor=['tile','stone','carpet','plank'].includes(finish.kind)||size.y<Math.min(size.x,size.z);
+  for(let i=0;i<attr.count;i++){
+    p.fromBufferAttribute(attr,i).applyMatrix4(mesh.matrixWorld);
+    uv[i*2]=(floor||size.x>size.z?p.x:p.z)/scale;uv[i*2+1]=(floor?p.z:p.y)/scale;
+  }
+  geo.setAttribute('uv',new THREE.BufferAttribute(uv,2));mesh.geometry=geo;
+  mesh.userData.studioShared=false;
+  for(const m of [].concat(mesh.material))if(m?.userData.planPaint){m.map=pattern(finish.kind);m.needsUpdate=true}
+}
+async function saveCrop(canvas){
+  const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
+  if(!blob)throw Error('Artwork crop unavailable');
+  const id=key(),record={file:new File([blob],'artwork.png',{type:'image/png'}),ext:'png'};
+  const a=await parse(record);await dbOp(id,record);cache.set(id,a);return id;
+}
+function instance(f,inspect=false){
   const a=cache.get(f.asset);
   if(!a)return null;
   const g=new THREE.Group();
@@ -93,6 +158,7 @@ function instance(f){
       if(unit.userData.planUnit===undefined)unit.userData.planUnit=index++;
       const id=unit.userData.planUnit;
       mesh.userData.planPart=id;
+      if(f.hiddenParts?.[id]===true || (f.cleanView&&/^(overlay|roomname|dimension|label)/i.test(unit.userData.name||unit.name)))mesh.visible=false;
       const finish=f.finishes?.[id],hex=finish?.color;
       if(typeof hex!=='string'||!/^#[0-9a-f]{6}$/i.test(hex))return;
       const paint=material=>{
@@ -103,7 +169,7 @@ function instance(f){
         m.vertexColors=false;
         if('roughness' in m){
           const kind=finish.kind;
-          m.roughness=kind==='metal'?.29:kind==='satin'?.45:kind==='wood'?.63:.9;
+          m.roughness=kind==='metal'?.29:kind==='satin'||kind==='leather'||kind==='tile'?.45:kind==='wood'||kind==='plank'||kind==='stone'?.62:.92;
           m.metalness=kind==='metal'?.83:0;
         }
         m.userData.planPaint=true;
@@ -132,22 +198,27 @@ function instance(f){
       o.position.copy(o.parent.worldToLocal(p));
     });
   }
+  if(a.source&&f.finishes&&!inspect){
+    g.updateMatrixWorld(true);
+    g.traverse(o=>{const style=f.finishes[o.userData.planPart];if(o.isMesh&&style&&o.visible)dressMesh(o,style)});
+  }
   return g;
 }
 function inspectParts(f){
-  const root=instance(f),parts=[];
+  const root=instance(f,true),parts=[];
   if(!root)return parts;
   root.updateMatrixWorld(true);
   root.traverse(o=>{
     if(parts.length>=350||!Number.isInteger(o.userData.planUnit))return;
     const id=o.userData.planUnit;
+    if(f.hiddenParts?.[id]===true)return;
     const name=String(o.userData.name||o.name||'Surface').slice(0,42);
     if(/overlay|roomname|dimension|label/i.test(name))return;
     const bounds=new THREE.Box3().setFromObject(o,true),p=bounds.getCenter(new THREE.Vector3()),size=bounds.getSize(new THREE.Vector3());
     const mat=[].concat((o.isMesh?o:o.children[0]).material)[0];
     const room=String(o.userData.room||'').slice(0,38);
     const movable=(!o.isMesh||!o.children.length)&&/^(table|chair|sofa|bed|stool|storage|desk|armchair|couch|shelf|cabinet|rug|lamp|tv|bench|dresser|nightstand)([_ .-]?\d+)?$/i.test(name);
-    parts.push({id,name,room,movable,x:Math.round(p.x*1000+6000),y:Math.round(p.z*1000+5300),
+    parts.push({id,name,room,movable,top:Math.round(bounds.max.y*1000),x:Math.round(p.x*1000+6000),y:Math.round(p.z*1000+5300),
       w:Math.round(size.x*1000),d:Math.round(size.z*1000),h:Math.round(size.y*1000),
       color:mat?.color?'#'+mat.color.getHexString():'',kind:f.finishes?.[id]?.kind||mat?.name?.slice(0,18)||''});
     for(const m of [].concat(o.material))if(m?.userData.planPaint)m.dispose();
@@ -432,6 +503,7 @@ function validate(s){
 async function restore(s,portable=false){
   const remap=new Map();
   for(const id of refs(s)){
+    if(!portable&&cache.has(id))continue;
     let record;
     const item=s.embedded?.[id];
     if(portable&&item){
@@ -485,7 +557,7 @@ async function apply(){
     }else if(t==='paint'){
       mutate(()=>state.wallColor=val('Paint'));
     }else if(t==='json'){
-      const s=a.project;await restore(s,true);
+      const s=a.project;delete s.variant;await restore(s,true);
       mutate(()=>{state=fixState(s);ui.sel=null});
     }else{
       const id=a.savedKey||key();
@@ -568,7 +640,7 @@ $('#stAlign').onclick=()=>{
   if(a&&openStudio()){editRef=true;a.savedKey=state.reference.key;review(a)}
 };
 $('#exportJson').onclick=exportPlan;
-window.importStudio={inspectParts,scaleModel,instance,floor,overlay,openStudio,readFile};
+window.importStudio={pattern,restore,saveCrop,inspectParts,scaleModel,instance,floor,overlay,openStudio,readFile};
 if(refs(state).length)restore(state).then(()=>{overlay();window.View3D?.assetsReady()}).catch(e=>toast(e.message));
 
 

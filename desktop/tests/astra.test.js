@@ -108,3 +108,67 @@ test('room review requires selection, blocks structural moves and applies one un
   assert.equal(base.offsets[1],undefined);assert.equal(base.offsets[2][0],700);
   assert.equal(state.furniture[1].type,'table');
 });
+
+function shelfFixture(){
+  const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+  const node=()=>({style:{},append(){},querySelector:()=>({})});
+  const store=new Map();
+  const ctx={STORE:'trial',crypto:require('node:crypto'),structuredClone,window:{floorplanDesktop:{astra:true},importStudio:{restore:async()=>{}}},
+    document:{createElement:node,body:node()},$:()=>({before(){}}),state:{roomBox:{open:true},rooms:{},furniture:[{asset:'a',type:'model'}]},
+    switching:false,ui:{},undoStack:[],redoStack:[],renderAll(){},fitView(){},is3D:()=>false,
+    localStorage:{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v)},
+    snap:()=>JSON.stringify(ctx.state),F:(type,name,cx,cy,w,d,rot,color)=>({type,name,cx,cy,w,d,rot,color}),
+    aabb:f=>({hw:f.w/2,hh:f.d/2})};
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../src/models.js'),'utf8'),ctx);
+  return {ctx,store,api:ctx.window.models};
+}
+test('one-click reconstruction, coherent scene branches and switching',async()=>{
+  const {ctx,api,store}=shelfFixture();
+  const before=ctx.snap();
+  const parts=[{id:1,name:'Wall',w:100,d:2000,x:500,y:2000},{id:2,name:'chair',movable:true,x:1200,y:2000,w:600,d:500}];
+  const commands=[{op:'finish',targets:['P1'],color:'#112233',kind:'matte'},{op:'move',target:'P2',x:1600,y:1400},
+    {op:'add',type:'rug',x:2500,y:2500,w:1300,d:2100},{op:'add',type:'curtains',x:2500,y:400},
+    {op:'add',type:'art',x:2500,y:80},{op:'wall',target:'P1',shift:300},{op:'add',type:'unknown',x:500,y:500}];
+  const out=await api.design(commands.map(c=>'CHANGE '+JSON.stringify(c)).join('\n'),JSON.parse(before),parts,[['rug','Rug',900,900,'#663311']],[{poly:[[0,0],[6000,6000]]}],[],false,{});
+  assert.equal(out.count,5);assert.equal(ctx.snap(),before);
+  await api.branch(out.next,{title:'Match',question:'Recreate this room',count:out.count,report:out.report},before);
+  const first=JSON.parse(store.get('trial-versions'));
+  assert.equal(first.length,2);assert.equal(first[0].furniture.length,1);
+  assert.equal(ctx.state.furniture.length,4);assert.equal(ctx.state.furniture[1].offsets[1],undefined);
+  await api.switchTo(first[0],ctx.snap());
+  assert.equal(ctx.state.furniture.length,1);
+  await api.switchTo(first[1],ctx.snap());
+  assert.equal(ctx.state.variant.name,'Match');
+  assert.equal(ctx.state.furniture[1].finishes[1].color,'#112233');
+});
+test('storage and stale response failures leave original untouched',async()=>{
+  const {ctx,api}=shelfFixture(),start=ctx.snap(),meta={title:'New',question:'Test',report:'',count:1};
+  await assert.rejects(api.branch(JSON.parse(start),meta,'stale'),/changed/);
+  ctx.localStorage.setItem=()=>{throw Error('quota')};
+  await assert.rejects(api.branch(JSON.parse(start),meta,start),/quota/);
+  assert.equal(ctx.snap(),start);
+});
+
+test('desktop Create new model sends a design request and opens a branch',async()=>{
+  const calls=[],nodes={};let launcher,branched=false;
+  const panel={setAttribute(){},showModal(){this.open=true},close(){this.open=false},
+    querySelector(id){return nodes[id]??={value:'',replaceChildren(){}}}};
+  const window={floorplanDesktop:{astra:async(action)=>{
+    calls.push(action);
+    return action==='status'?{status:'connected',model:true}:{text:'spec'};
+  }},models:{design:async()=>({count:1,next:{}}),branch:async()=>{branched=true}}};
+  require('node:vm').runInNewContext(require('node:fs').readFileSync(require.resolve('../src/assistant.js'),'utf8'),{
+    window,document:{createElement:t=>t==='dialog'?panel:{},body:{append(){}}},
+    $:()=>({after:b=>{launcher=b}}),LIB:[],switching:false,state:{furniture:[]},ROOMS:[],
+    imperial:false,snap:()=>'{}',is3D:()=>true,toast(){}
+  });
+  nodes['#include'].checked=true;
+  nodes['#question'].value='Try art deco';
+  launcher.onclick();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(nodes['#createModel'].disabled,false);
+  await nodes['#createModel'].onclick();
+  assert.deepEqual(calls,['status','design']);
+  assert.ok(branched,nodes['#progress'].textContent);
+  assert.equal(panel.open,false);
+});
