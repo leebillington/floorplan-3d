@@ -9,7 +9,11 @@ permissions:
   contents: read
 jobs:
   desktop:
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -20,7 +24,12 @@ jobs:
           node-version: 24
       - run: npm run test:astra
         working-directory: desktop
-      - run: npm run astra
+      - run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a npm run astra
+          else
+            npm run astra
+          fi
         working-directory: desktop
         env:
           FP_SMOKE: '1'
